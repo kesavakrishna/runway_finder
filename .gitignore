@@ -14,12 +14,13 @@ uswtdbCSV.zip
 # Download cache (recreated by windrunner_strip_finder.py)
 layers_cache.npz
 
-# Generated outputs (recreated by running the scripts)
-windrunner_candidates.csv
-windrunner_candidates.png
-run_settings.json
-site_report.md
-agent_summary.md
-agent_trace.json
-agent_best_sites.csv
-agent_best_sites.png
+# Generated outputs (recreated by running the scripts). The leading "/" means "only in the
+# top folder", so the fixed sample copies in examples/ are still committed.
+/windrunner_candidates.csv
+/windrunner_candidates.png
+/run_settings.json
+/site_report.md
+/agent_summary.md
+/agent_trace.json
+/agent_best_sites.csv
+/agent_best_sites.png

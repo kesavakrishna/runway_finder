@@ -3,6 +3,11 @@
 A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could fit near a wind farm,
 plus an LLM layer that explains the results and an agent that tunes the screen toward a goal.
 
+![Candidate airstrip sites near Limon, Colorado](examples/windrunner_candidates.png)
+
+*Example output with default settings: the area around Limon, Colorado. Cyan lines are the 4 candidate
+runways, numbered by flatness (#1 is flattest); black dots are wind turbines; light orange is anywhere a strip fits.*
+
 ## Files
 
 | File | What it does |

@@ -44,6 +44,27 @@ pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matp
 5. `python digital_thread.py` (or `--no-llm` for rules only) writes `thread_report.md`, `traceability.csv`,
    `test_cases.json`, `thread_sites.png`, `thread_sites.csv`.
 
+## Example outputs
+
+Fixed copies from one run with default settings, in `examples/`. LLM output varies from run to run.
+
+- [`site_report.md`](examples/site_report.md): the LLM-written site report. The number check passed, but two
+  comparisons are wrong: Rank 3 is called "the steepest slope" (Rank 4 is, at 0.707%) and its 2,881 m
+  turbine "second-closest" (it is the closest). The check confirms every number exists in the data, not that
+  each sentence uses it correctly, so an engineer still reviews the text.
+- [`agent_summary.md`](examples/agent_summary.md): every trial the agent ran, its reasoning, and its pick.
+- [`thread_report.md`](examples/thread_report.md): the digital thread report: requirement quality, model-vs-text
+  checks, verification, test cases, and the traceability matrix.
+
+## Tests
+
+```
+python -m unittest discover tests -v
+```
+
+Offline tests with a fake LLM, so no key or network is needed. A few tests are skipped unless the data files,
+the download cache, or a `.env` key are present.
+
 ## What the digital thread does
 
 ```

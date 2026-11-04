@@ -1,0 +1,25 @@
+# Secrets
+.env
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Input data (large; download from https://energy.usgs.gov/uswtdb/data/ as described in README.md)
+uswtdb*.csv
+uswtdbCSV/
+uswtdbCSV.zip
+
+# Download cache (recreated by windrunner_strip_finder.py)
+layers_cache.npz
+
+# Generated outputs (recreated by running the scripts)
+windrunner_candidates.csv
+windrunner_candidates.png
+run_settings.json
+site_report.md
+agent_summary.md
+agent_trace.json
+agent_best_sites.csv
+agent_best_sites.png

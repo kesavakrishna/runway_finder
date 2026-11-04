@@ -1,7 +1,10 @@
 # WindRunner airstrip screen
 
 A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could fit near a wind farm,
-plus an LLM layer that explains the results and an agent that tunes the screen toward a goal.
+plus an LLM layer that explains the results, an agent that tunes the screen toward a goal, and a small
+digital thread that connects requirements and a system model to the screen.
+
+The requirements and system model are illustrative, written for this demo. They are not Radia data.
 
 ![Candidate airstrip sites near Limon, Colorado](examples/windrunner_candidates.png)
 
@@ -13,8 +16,11 @@ runways, numbered by flatness (#1 is flattest); black dots are wind turbines; li
 | File | What it does |
 |---|---|
 | `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check, top distinct sites. |
-| `site_report.py` | Step 5. The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
-| `agent_tuner.py` | Step 6. An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep settings in range; every trial is logged. |
+| `site_report.py` | The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
+| `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep settings in range; every trial is logged. |
+| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 10 siting requirements, a few written badly on purpose. |
+| `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and three requirements aren't modeled yet. |
+| `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `llm.py` | Small helper for NVIDIA NIM (OpenAI-compatible API). |
 
 ## Setup
@@ -35,9 +41,38 @@ pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matp
 3. `python site_report.py` writes `site_report.md`.
 4. `python agent_tuner.py` writes `agent_summary.md`, `agent_trace.json`, `agent_best_sites.png`, `agent_best_sites.csv`.
    Custom goal: `python agent_tuner.py --rounds 8 --goal "Find at least 8 sites within 5 km of a turbine."`
+5. `python digital_thread.py` (or `--no-llm` for rules only) writes `thread_report.md`, `traceability.csv`,
+   `test_cases.json`, `thread_sites.png`, `thread_sites.csv`.
+
+## What the digital thread does
+
+```
+requirements.json ──► quality checks (vague words, no "shall", compound, not measurable)
+        │
+        ▼
+windrunner_ground_ops.sysml ──► model-vs-text check (does each threshold match the requirement?)
+        │
+        ▼  constraints become settings: length, slope, turbine distances
+windrunner_strip_finder.py ──► candidate sites
+        │
+        ▼
+verification (every site vs. every modeled requirement) ──► test cases ──► traceability matrix
+```
+
+Things to try:
+
+- Change `strip.lengthM >= 1830` in the `.sysml` file to `2400` and rerun. The screen follows the model, so
+  fewer sites qualify (4 drop to 1 in the default area), and the checker flags that the model no longer
+  matches the requirement text. At 3000 no site in the default area qualifies.
+- Fix REQ-003 (the model says 1.2%, the text says 1.0%) and watch it move from INCONSISTENT to OK.
+
+What's simplified: the `.sysml` file is SysML v2-style text read with a small parser, not a model exported from a
+SysML tool, and the requirements are a JSON file rather than a live Jama connection. A real thread would read both
+through their APIs and also link to PLM (part and configuration data) and to simulation results.
 
 ## Design principle
 
-The code computes every number. The LLM only decides what to try next and explains the trade-offs,
-and the harness checks its work: settings are clamped to safe ranges, repeated or malformed
-proposals are rejected, and report numbers are verified against the data.
+The code computes every number. The LLM only decides what to try next, drafts tests and rewrites, and
+explains the trade-offs, and the harness checks its work: settings are clamped to safe ranges, repeated or
+malformed proposals are rejected, report numbers are verified against the data, and drafted tests that cite
+unknown requirements or leave out a threshold are rejected. LLM rewrites are suggestions for an engineer to approve.

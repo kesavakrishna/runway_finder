@@ -223,18 +223,18 @@ def runway_heading(angle_deg):
     return heading, f"{a:02d}/{b:02d}"
 
 
-def approach_penetrations(x, y, angle_deg, dem, xs, ys, turbines):
+def approach_penetrations(x, y, angle_deg, dem, xs, ys, turbines, length_m=STRIP_LENGTH_M):
     """
     Count turbines that poke through a simplified Part 77-style approach surface off either
     runway end, or that sit right beside the runway. turbines = (tx, ty, height_m).
     """
     tx, ty, th = turbines
-    end_a, end_b, u = runway_ends(x, y, angle_deg)
+    end_a, end_b, u = runway_ends(x, y, angle_deg, length_m)
     perp = np.array([-u[1], u[0]])
     rel_c = np.stack([tx - x, ty - y], axis=1)
     along_c, side_c = rel_c @ u, rel_c @ perp
     # 1) beside the runway itself (inside its primary surface footprint)
-    hits = (np.abs(along_c) <= STRIP_LENGTH_M / 2 + PRIMARY_EXT_M) & (np.abs(side_c) <= APPROACH_INNER_W_M / 2)
+    hits = (np.abs(along_c) <= length_m / 2 + PRIMARY_EXT_M) & (np.abs(side_c) <= APPROACH_INNER_W_M / 2)
     # 2) under the approach surface off each end, but taller than the surface allows
     t_top = np.array([sample_grid(dem, xs, ys, a, b) for a, b in zip(tx, ty)]) + th
     for end, outward in ((end_a, u), (end_b, -u)):
@@ -263,7 +263,7 @@ def turbine_distance_grid(turbines, xs, ys, shape, res=RES_M):
 
 def select_sites(fits, best_angle, best_slope, xs, ys, dem, turbines=None, top_n=TOP_N,
                  min_sep=MIN_SEPARATION_M, max_dist=MAX_DIST_TO_TURBINE_M,
-                 min_clear=MIN_TURBINE_CLEARANCE_M, res=RES_M, max_tries=20_000):
+                 min_clear=MIN_TURBINE_CLEARANCE_M, res=RES_M, max_tries=20_000, length_m=STRIP_LENGTH_M):
     """
     Choose up to top_n distinct runway sites, best first. Repeatedly take the flattest remaining
     spot; if a turbine blocks its approach, skip it and try the next; otherwise accept it and
@@ -291,19 +291,20 @@ def select_sites(fits, best_angle, best_slope, xs, ys, dem, turbines=None, top_n
         tries += 1
         r, c = np.unravel_index(i, score.shape)
         x, y, ang = float(xs[c]), float(ys[r]), float(best_angle[r, c])
-        pen = approach_penetrations(x, y, ang, dem, xs, ys, turbines) if turbines is not None else None
+        pen = approach_penetrations(x, y, ang, dem, xs, ys, turbines, length_m) if turbines is not None else None
         if pen:                                      # blocked approach: try nearby spots instead
             skipped += 1
             rule_out(r, c, 3 * res)
             continue
-        end_a, end_b, _ = runway_ends(x, y, ang)
+        end_a, end_b, _ = runway_ends(x, y, ang, length_m)
         ea, eb = sample_grid(dem, xs, ys, *end_a), sample_grid(dem, xs, ys, *end_b)
         heading, name = runway_heading(ang)
         sites.append({
             "rank": len(sites) + 1, "x": x, "y": y, "angle_deg": ang,
             "true_heading_deg": heading, "approx_runway": name,
             "mean_slope_pct": round(max(0.0, float(best_slope[r, c])), 3),   # max() hides tiny FFT rounding noise
-            "end_to_end_grade_pct": round(abs(ea - eb) / STRIP_LENGTH_M * 100, 3),
+            "end_to_end_grade_pct": round(abs(ea - eb) / length_m * 100, 3),
+            "strip_length_m": length_m,
             "elevation_m": round((ea + eb) / 2, 1),
             "nearest_turbine_m": None if dist is None else round(float(dist[r, c])),
             "part77_penetrations": pen,
@@ -335,7 +336,7 @@ def save_outputs(dem, fits, sites, xs, ys, turbines, png="windrunner_candidates.
     if turbines is not None:
         ax.scatter(turbines[0], turbines[1], s=3, c="black", label="turbines")
     for s in sites:
-        a_end, b_end, _ = runway_ends(s["x"], s["y"], s["angle_deg"])
+        a_end, b_end, _ = runway_ends(s["x"], s["y"], s["angle_deg"], s.get("strip_length_m", STRIP_LENGTH_M))
         ax.plot([a_end[0], b_end[0]], [a_end[1], b_end[1]], color="cyan", lw=3)
         ax.annotate(f'#{s["rank"]}', (s["x"], s["y"]), xytext=(6, 6), textcoords="offset points",
                     color="blue", fontsize=10, fontweight="bold")
@@ -364,6 +365,7 @@ DEFAULT_SETTINGS = {
     "max_dist_to_turbine_m": MAX_DIST_TO_TURBINE_M,
     "min_turbine_clearance_m": MIN_TURBINE_CLEARANCE_M,
     "top_n": TOP_N,
+    "strip_length_m": STRIP_LENGTH_M,
 }
 
 
@@ -399,10 +401,11 @@ def run(prep, settings=None):
     """Run the screen with the given settings. Returns (sites, stats, fits)."""
     s = {**DEFAULT_SETTINGS, **(settings or {})}
     suitable = suitable_mask(prep["slope"], prep["landcover"], max_slope=s["max_slope_pct"])
-    fits, best_angle, best_slope = find_strips(suitable, prep["slope"])
+    fits, best_angle, best_slope = find_strips(suitable, prep["slope"], length_m=s["strip_length_m"])
     sites, skipped = select_sites(fits, best_angle, best_slope, prep["xs"], prep["ys"], prep["dem"],
                                   prep["turbines"], top_n=int(s["top_n"]), min_sep=s["min_separation_m"],
-                                  max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"])
+                                  max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"],
+                                  length_m=s["strip_length_m"])
     stats = {
         "settings": s,
         "suitable_area_pct": round(float(suitable.mean() * 100), 2),

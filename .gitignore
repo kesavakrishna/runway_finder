@@ -24,3 +24,8 @@ layers_cache.npz
 /agent_trace.json
 /agent_best_sites.csv
 /agent_best_sites.png
+/thread_report.md
+/traceability.csv
+/test_cases.json
+/thread_sites.csv
+/thread_sites.png

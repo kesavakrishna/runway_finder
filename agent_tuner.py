@@ -1,17 +1,48 @@
 """
-Step 6: a small agent harness that tunes the airstrip screen toward a goal written in plain English.
+A small AI agent that tunes the airstrip screen toward a goal written in plain English.
+(Run order: step 4 in README.md.)
 
-How it works (one "trial" per round):
-  1. The harness runs the real analysis once with default settings (trial 0).
-  2. The LLM sees the goal, the allowed range for each setting, and the results of every trial so far.
+WHAT MAKES IT AN "AGENT"
+  site_report.py makes ONE call: data in, report out. Here the model works in a LOOP:
+      decide (pick settings) -> act (the code runs the real analysis) -> observe (read the results) -> decide again
+  The model never runs anything or computes any results itself. It only chooses what to try next.
+  It tunes the SETTINGS (the knobs); the data itself (maps, turbines) never changes.
+
+WHAT IS A HARNESS?
+  The model can only do one thing: read text and write text. It can't run code, open files, see the
+  maps, or remember anything between calls. The HARNESS is all the ordinary code around it that does
+  everything else, like a test stand around an engine: the engine makes the power, and the stand
+  feeds it, measures it, and shuts it down if something goes wrong. In this file the harness:
+    1. builds what the model sees        SYSTEM, the goal, summarize_trial()
+    2. calls the model                   chat()
+    3. reads its reply                   parse_json()
+    4. checks and corrects it            clamp_settings(), the repeat check
+    5. does the actual work              w.run(): the real analysis, the agent's one "tool"
+    6. feeds the results back            the trial history in the next message
+    7. decides when to stop              the rounds limit, the final-pick check and fallback
+    8. keeps a record                    agent_trace.json
+  The model's whole contribution is short JSON replies; everything else in this file is harness.
+  "Agent" usually means the model and its harness together: the model brings the judgement, and the
+  harness makes the system safe and reliable even though the model isn't.
+
+HOW IT WORKS (one "trial" per round)
+  1. The code runs the analysis once with default settings (trial 0, the baseline).
+  2. The model sees the goal, the allowed range for each setting, and the results of every trial so far.
   3. It replies with JSON: its reasoning plus the settings to try next.
-  4. The harness checks the reply, clamps each setting into its allowed range, runs the analysis
-     (the code computes every number), and adds the results to the history.
-  5. After the last round, the LLM picks the best trial and explains why. The harness confirms the
+  4. The code checks the reply (the guardrails below), runs the analysis with those settings,
+     and adds the results to the history.
+  5. After the last round, the model picks the best trial and explains why. The code confirms the
      pick is a real trial, then saves that trial's map and table.
 
-Division of labor: the LLM decides what to try and explains the trade-offs; the code does all the
-math. Every trial is logged to agent_trace.json so a person can audit what the agent did.
+THE GUARDRAILS (the code around the model, called the "harness", never trusts its reply blindly)
+  - Format:   the reply must contain valid JSON in the required shape, or the round is skipped.
+  - Ranges:   each setting is forced into its allowed range (BOUNDS); unknown settings are ignored.
+  - Repeats:  settings identical to an earlier trial are rejected.
+  - The pick: the final choice must be a real trial number, or the code falls back to the most sites.
+  - The log:  every trial is saved to agent_trace.json so a person can check what the agent did.
+
+WHAT THE MODEL SEES: only short text summaries (settings, site count, slopes, turbine distances).
+It never sees the maps or the data.
 
 Run:
   python agent_tuner.py
@@ -25,11 +56,14 @@ import re
 import llm
 import windrunner_strip_finder as w
 
+# The goal is plain English: the model reads it, the code doesn't. Note that the code never checks
+# whether the goal was met; the model judges that from the trial results.
 DEFAULT_GOAL = ("Find at least 6 distinct candidate sites. Every site should have an average slope under "
                 "1.0% and an end-to-end grade under 1.0%. Prefer sites closer to the turbines. "
                 "Never accept a slope limit above 2.0%.")
 
 # Guardrails: the agent can only move settings inside these ranges, whatever it asks for.
+# Only these 4 settings can be changed; top_n and strip_length_m are not the agent's to touch.
 BOUNDS = {
     "max_slope_pct": (0.8, 2.0),
     "min_separation_m": (2000, 10000),
@@ -37,6 +71,8 @@ BOUNDS = {
     "min_turbine_clearance_m": (500, 3000),
 }
 
+# The system message: the model's role, what each setting does, how to experiment, and the exact
+# reply format. Showing an example of the JSON makes it much more likely to reply in that shape.
 SYSTEM = """You are tuning a GIS screening tool that finds places for a 1,830 m airstrip near wind farms.
 You choose settings; the harness runs the real analysis and reports the results. You never compute
 results yourself.
@@ -54,8 +90,13 @@ Reply with ONLY a JSON object, no other text, in this exact shape:
 """
 
 
+# ============================================================================= GUARDRAILS
 def parse_json(text):
-    """Pull the first {...} block out of a reply and parse it. Returns None if it isn't valid JSON."""
+    """
+    Pull the {...} block out of a reply and parse it. Returns None if it isn't valid JSON.
+    Models often wrap JSON in extra words ("Sure! Here's my proposal: {...}"), so we search for
+    the part from the first "{" to the last "}" (re.S lets the match span several lines).
+    """
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         return None
@@ -66,7 +107,14 @@ def parse_json(text):
 
 
 def clamp_settings(proposed, current):
-    """Keep only known keys, coerce to numbers, and force each into its allowed range."""
+    """
+    Turn the model's proposed settings into safe ones. For each setting in BOUNDS:
+      - not proposed       -> keep the current value (from the previous trial)
+      - not a number       -> ignore it and keep the current value
+      - outside its range  -> move it to the nearest allowed value (e.g. 5.0% slope becomes 2.0%)
+    Anything not in BOUNDS (like "top_n": 100) is simply never read.
+    Returns (safe settings, notes describing every correction, printed for the person watching).
+    """
     out, notes = dict(current), []
     for k, (lo, hi) in BOUNDS.items():
         if k not in proposed:
@@ -78,61 +126,85 @@ def clamp_settings(proposed, current):
             continue
         if not lo <= v <= hi:
             notes.append(f"{k}: {v} is outside {lo}-{hi}, clamped")
-            v = min(max(v, lo), hi)
+            v = min(max(v, lo), hi)     # below the range -> lo, above it -> hi
         out[k] = v
     return out, notes
 
 
 def summarize_trial(i, stats, sites):
-    """Compact, factual description of one trial for the agent to read."""
+    """
+    One line of plain facts about a trial, for the model to read: its settings, the summary
+    numbers, and the top 3 sites. This is ALL the model learns about each trial, so what's
+    included here decides what it can reason about.
+    """
     s = {k: stats["settings"][k] for k in BOUNDS}
     keys = ["n_sites", "skipped_for_blocked_approach", "best_mean_slope_pct", "worst_mean_slope_pct",
             "worst_end_to_end_grade_pct", "median_nearest_turbine_m"]
-    res = {k: stats[k] for k in keys if k in stats}
+    res = {k: stats[k] for k in keys if k in stats}      # some keys are missing when a trial finds no sites
     top = [{"rank": x["rank"], "mean_slope_pct": x["mean_slope_pct"],
             "end_to_end_grade_pct": x["end_to_end_grade_pct"], "nearest_turbine_m": x["nearest_turbine_m"]}
            for x in sites[:3]]
     return f"Trial {i}: settings={json.dumps(s)} results={json.dumps(res)} top_sites={json.dumps(top)}"
 
 
+# ============================================================================= THE AGENT LOOP
 def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat):
+    """
+    Run the agent: a baseline trial, then `rounds` rounds of propose -> check -> run, then a final pick.
+    prep is the loaded data from windrunner_strip_finder.prepare(), loaded once and reused by every trial.
+
+    `chat` is passed in rather than called directly, so the tests can hand in a fake model that
+    needs no network or API key.
+    Returns (list of every trial, the final pick as {"best_trial": ..., "why": ...}).
+    """
     trials = []
 
     def do_trial(settings, reasoning):
+        """Run the REAL analysis with these settings and record everything about the result."""
         sites, stats, fits = w.run(prep, settings)
         trials.append({"trial": len(trials), "reasoning": reasoning, "settings": stats["settings"],
                        "stats": stats, "sites": sites})
         print(summarize_trial(len(trials) - 1, stats, sites))
 
     do_trial({}, "baseline: default settings")
+    # The conversation so far. The model has no memory between calls, so the whole list is sent
+    # every round; it grows by a question and an answer each time.
     messages = [{"role": "system", "content": SYSTEM}]
     for _ in range(rounds):
+        # 1. Show the model the goal and every trial so far, and ask for the next settings.
         history = "\n".join(summarize_trial(t["trial"], t["stats"], t["sites"]) for t in trials)
         messages.append({"role": "user", "content": f"Goal: {goal}\n\nTrials so far:\n{history}\n\nPropose the next trial."})
-        reply = chat(messages, temperature=0.4)
+        reply = chat(messages, temperature=0.4)          # a little randomness, so it explores
         messages.append({"role": "assistant", "content": reply})
+        # 2. Guardrail: the reply must be JSON with a "settings" part. If not, tell the model and
+        #    move on. That round is used up, so a model that keeps failing simply runs fewer trials.
         data = parse_json(reply)
         if not data or "settings" not in data:
             messages.append({"role": "user", "content": "That was not valid JSON in the required shape. Try again."})
             print("Agent reply was not valid JSON; asking again next round.")
             continue
+        # 3. Guardrail: force the proposed settings into their allowed ranges.
         current = {k: trials[-1]["settings"][k] for k in BOUNDS}
         settings, notes = clamp_settings(data["settings"], current)
         if notes:
             print("Guardrails:", "; ".join(notes))
+        # 4. Guardrail: reject a repeat of any earlier trial (it would waste a round on known results).
         if any(all(t["settings"][k] == settings[k] for k in BOUNDS) for t in trials):
             messages.append({"role": "user", "content": "Those exact settings were already tried. Change something."})
             print("Agent repeated an earlier trial; skipped.")
             continue
+        # 5. Act: run the real analysis with the checked settings.
         do_trial(settings, str(data.get("reasoning", "")))
 
-    # final pick
+    # FINAL PICK: show every trial and ask the model which one best meets the goal.
     history = "\n".join(summarize_trial(t["trial"], t["stats"], t["sites"]) for t in trials)
     messages.append({"role": "user", "content": (
         f"Goal: {goal}\n\nAll trials:\n{history}\n\nPick the single best trial for the goal. Reply with ONLY "
         'JSON: {"best_trial": <number>, "why": "<2-4 sentences citing the trial results>"}')})
-    final = parse_json(chat(messages, temperature=0.1)) or {}
+    final = parse_json(chat(messages, temperature=0.1)) or {}   # low randomness: we want a careful answer
     best = final.get("best_trial")
+    # Guardrail: the pick must be a whole number naming a real trial. Otherwise fall back to a simple
+    # rule (the trial with the most sites) rather than trusting a made-up answer.
     if not isinstance(best, int) or not 0 <= best < len(trials):
         print("Agent's final pick was invalid; falling back to the trial with the most sites.")
         best = max(range(len(trials)), key=lambda i: trials[i]["stats"]["n_sites"])
@@ -141,18 +213,23 @@ def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat):
 
 
 def main():
+    """Load the data once, run the agent, then save the full log, a summary table, and the best trial's map."""
+    # Command-line options: --goal "..." and --rounds N (defaults: DEFAULT_GOAL and 6 rounds).
     ap = argparse.ArgumentParser()
     ap.add_argument("--goal", default=DEFAULT_GOAL)
     ap.add_argument("--rounds", type=int, default=6)
     args = ap.parse_args()
 
-    prep = w.prepare()
+    prep = w.prepare()                   # the slow part, once; every trial reuses it
     trials, final = tune(prep, args.goal, args.rounds)
     best = trials[final["best_trial"]]
 
+    # The full audit log: the goal, the model, every trial's settings, reasoning, stats and sites.
+    # default=float converts numpy numbers, which json can't write on its own.
     with open("agent_trace.json", "w") as f:
         json.dump({"goal": args.goal, "model": llm.DEFAULT_MODEL, "final": final, "trials": trials},
                   f, indent=2, default=float)
+    # A readable summary: one table row per trial, then the agent's pick and its reason.
     lines = [f"# Agent tuning summary\n\n**Goal:** {args.goal}\n\n**Model:** {llm.DEFAULT_MODEL}\n",
              "| Trial | Slope limit % | Separation m | Max dist m | Clearance m | Sites | Worst slope % | Agent's reasoning |",
              "|---|---|---|---|---|---|---|---|"]
@@ -165,7 +242,9 @@ def main():
     with open("agent_summary.md", "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
-    # save the chosen trial's map and table, and its settings so site_report.py can describe it
+    # Save the chosen trial's map and table. The trial records don't keep the large "fits" grid
+    # (the light orange on the map), so the analysis is run once more with the best settings to get it.
+    # Note: this does not write run_settings.json, so site_report.py still describes step 1's run.
     w.save_outputs(prep["dem"], w.run(prep, best["settings"])[2], best["sites"], prep["xs"], prep["ys"],
                    prep["turbines"], png="agent_best_sites.png", csv="agent_best_sites.csv")
     print("Saved agent_trace.json, agent_summary.md, agent_best_sites.png, agent_best_sites.csv")

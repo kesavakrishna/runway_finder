@@ -2,27 +2,32 @@
 WindRunner airstrip finder: a rough first-pass screen for places near a wind farm
 where a ~1,830 m (6,000 ft) semi-prepared airstrip could fit.
 
-Data (all free):
-  - Copernicus DEM GLO-30 (Planetary Computer)   -> elevation, used to compute slope
+THE QUESTION IT ANSWERS
+  In a ~45 x 52 km area around Limon, Colorado, where could a 1,830 m x 90 m strip sit on flat,
+  open ground, 1-10 km from the wind turbines, with no turbine blocking the approach path?
+  No AI is involved in this file. It is pure computation, and every other script relies on its numbers.
+
+DATA (all free)
+  - Copernicus DEM GLO-30 (Planetary Computer)   -> elevation every 30 m, used to compute slope
   - ESA WorldCover 2021 (Planetary Computer)     -> land cover, rules out water, trees, buildings, wetlands
   - US Wind Turbine Database (USGS), optional    -> turbine locations and heights
     Download the CSV zip from https://energy.usgs.gov/uswtdb/data/ , unzip it, and put the .csv
     next to this script. The script uses any file named like uswtdb*.csv.
 
-What it does, step by step:
-  1. Search the Planetary Computer catalog for elevation and land-cover tiles covering the area.
-  2. Load both onto the same 30 m grid in UTM (a projected system, so distances are in meters).
-  3. Compute slope and mark pixels that are flat enough AND have suitable land cover.
-  4. Slide a runway-shaped rectangle (1,830 m x 90 m) over that map at 12 orientations. Keep every
-     spot where the whole rectangle lands on suitable pixels, and remember the orientation with the
-     lowest average slope under it.
-  5. Keep spots that are near the turbines but not right next to them.
-  6. Pick the best runways one at a time: take the flattest remaining spot, check a simplified
-     FAA Part 77-style approach surface off both ends against turbine heights, accept it if clear,
-     then rule out everything within 5 km so the next pick is a genuinely different site.
-  7. Save a map (PNG) and a ranked table (CSV).
+WHAT IT DOES, STEP BY STEP (the STEP numbers match the section headers below)
+  1. Get the data: download elevation and land cover onto one shared 30 m grid, and load the turbines.
+  2. Slope, then a yes/no map: mark each 30 m square that is flat enough AND buildable.
+  3. The sliding stamp: slide a runway-shaped stamp over the yes/no map at 12 angles and find every
+     spot where the whole runway lands on "yes" squares. Remember the flattest angle at each spot.
+  4. Pick distinct sites: take the flattest spot that is 1-10 km from a turbine, check its approach
+     (step 5), accept it if clear, then rule out everything within 5 km so the next pick is a different place.
+  5. The approach check: is any turbine tall enough to poke through the invisible landing ramp off
+     either end of the runway (a simplified FAA Part 77 surface)?
+  6. Outputs: save a map (PNG) and a ranked table (CSV).
+  7. The reusable split: prepare() does the slow loading once (and caches it on disk); run() does the
+     fast analysis and can be called many times with different settings.
 
-This is a screening tool, not engineering. Real siting would also need: finer elevation data,
+LIMITS: this is a screening tool, not engineering. Real siting would also need: finer elevation data,
 soil bearing strength, drainage and flood risk, land ownership, roads to the turbine pads,
 prevailing winds (runways are aligned into the wind), airspace, the exact Part 77 surfaces, and
 aircraft performance at this elevation (thin air in hot weather means a longer takeoff roll).
@@ -39,62 +44,85 @@ import numpy as np
 from scipy import ndimage
 from scipy.signal import fftconvolve
 
-# ----------------------------------------------------------------------------- settings
+# ============================================================================= SETTINGS
+# Every number the analysis uses lives here, so nothing important is hidden deeper in the code.
+
 # Area of interest: around Limon, Colorado (several wind farms). [min_lon, min_lat, max_lon, max_lat]
+# If you change this, delete layers_cache.npz, or the old area's cached data will be reused (see prepare()).
 BBOX = [-103.95, 39.05, -103.35, 39.45]
-UTM_CRS = "EPSG:32613"          # UTM zone 13N covers most of Colorado
-RES_M = 30                      # grid resolution in meters (matches the 30 m DEM)
+# UTM is a map projection whose coordinates are in meters, so distances are simple math
+# (Pythagoras) instead of latitude/longitude trigonometry. Zone 13N covers most of Colorado.
+UTM_CRS = "EPSG:32613"
+RES_M = 30                      # size of one grid square in meters (matches the 30 m elevation data)
 
 STRIP_LENGTH_M = 1830           # ~6,000 ft, WindRunner's stated runway length
 STRIP_WIDTH_M = 90              # runway plus some margin
-MAX_SLOPE_PCT = 1.5             # per-pixel "flat enough" limit. Large-aircraft runways are usually
-                                # kept to roughly 1-1.5% grade, so 5% is far too steep for a runway.
-ANGLES_DEG = range(0, 180, 15)  # runway orientations to try
+MAX_SLOPE_PCT = 1.5             # how steep ONE 30 m square may be (1.5% = 0.45 m rise across 30 m).
+                                # Large-aircraft runways are usually kept to roughly 1-1.5% grade.
+ANGLES_DEG = range(0, 180, 15)  # runway directions to try: 0, 15, 30, ... 165 (12 angles). 180+ would
+                                # repeat them, since a runway pointing north is the same as one pointing south.
 
-# ESA WorldCover classes we treat as buildable for a dirt strip:
+# ESA WorldCover land-cover codes we treat as buildable for a dirt strip:
 # 20 shrubland, 30 grassland, 40 cropland, 60 bare / sparse vegetation.
 # Excluded: 10 trees, 50 built-up, 70 snow/ice, 80 water, 90 wetland, 95 mangroves, 100 moss/lichen.
 SUITABLE_LANDCOVER = [20, 30, 40, 60]
 
-MAX_DIST_TO_TURBINE_M = 10_000  # site should be within 10 km of the wind farm
+MAX_DIST_TO_TURBINE_M = 10_000  # site should be within 10 km of the wind farm...
 MIN_TURBINE_CLEARANCE_M = 1_000 # ...but not right next to a turbine
-TOP_N = 15                      # how many runway sites to report
+TOP_N = 15                      # report at most this many sites
 MIN_SEPARATION_M = 5_000        # chosen sites must be at least this far apart
 
-# Rough FAA Part 77-style approach surface off each runway end (approximate values, roughly
-# like a non-precision instrument runway; check them against 14 CFR 77.19 before relying on them).
-# The surface starts a little past the runway end, widens as it goes out, and rises at a fixed
-# slope. Any turbine whose tip pokes through it is an obstruction.
-PRIMARY_EXT_M = 61              # surface starts ~200 ft beyond the runway end
-APPROACH_LEN_M = 3048           # ~10,000 ft long
-APPROACH_INNER_W_M = 152        # ~500 ft wide at the start
-APPROACH_OUTER_W_M = 1067       # ~3,500 ft wide at the far end
-APPROACH_SLOPE = 34             # 34:1 -> rises 1 m for every 34 m outward
-DEFAULT_TURBINE_HEIGHT_M = 150  # used when the database has no total height for a turbine
+# The approach surface: an invisible ramp rising from each runway end. Planes come down along it to
+# land, and no turbine may stick up through it (see approach_penetrations() for a diagram).
+# Approximate values, roughly like a non-precision instrument runway; check them against
+# 14 CFR 77.19 before relying on them.
+PRIMARY_EXT_M = 61              # the ramp starts ~200 ft beyond the runway end
+APPROACH_LEN_M = 3048           # ...and runs ~10,000 ft (3,048 m) outward
+APPROACH_INNER_W_M = 152        # ~500 ft wide where it starts
+APPROACH_OUTER_W_M = 1067       # ~3,500 ft wide at the far end (it widens like a wedge)
+APPROACH_SLOPE = 34             # 34:1 -> rises 1 m for every 34 m outward (~90 m up at the far end)
+DEFAULT_TURBINE_HEIGHT_M = 150  # used when the database has no height for a turbine
 
 STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 
 
-# ----------------------------------------------------------------------------- data loading
+# ============================================================================= STEP 1: GET THE DATA
 def load_layers(bbox=BBOX, crs=UTM_CRS, res=RES_M):
-    """Return (dem, landcover, xs, ys) on one shared UTM grid."""
+    """
+    Download elevation and land cover for the area, both on ONE shared 30 m grid.
+
+    Returns (dem, landcover, xs, ys):
+      dem        2D array of ground heights in meters (DEM = digital elevation model)
+      landcover  2D array of land-cover codes (20, 30, 40, ... see SUITABLE_LANDCOVER)
+      xs, ys     the map coordinates (UTM meters) of each column and each row
+
+    "Shared grid" is the key idea: afterwards dem[r, c] and landcover[r, c] describe the SAME
+    30 m square, so later steps can combine them with simple array math.
+    """
     import planetary_computer
     import pystac_client
     from odc.stac import load as stac_load
 
-    # sign_inplace adds short-lived access tokens so the data files can be read
+    # STAC is a standard search API for map and satellite data. We ask Microsoft's Planetary
+    # Computer catalog which data tiles cover our area. sign_inplace adds short-lived access
+    # tokens so the files can actually be downloaded.
     catalog = pystac_client.Client.open(STAC_URL, modifier=planetary_computer.sign_inplace)
 
     dem_items = catalog.search(collections=["cop-dem-glo-30"], bbox=bbox).item_collection()
     lc_items = catalog.search(collections=["esa-worldcover"], bbox=bbox, datetime="2021").item_collection()
     print(f"Found {len(dem_items)} DEM tiles and {len(lc_items)} land-cover tiles")
 
+    # Load elevation onto a 30 m grid in UTM. "bilinear" blends neighboring heights smoothly,
+    # which suits elevation because heights change gradually.
     dem_ds = stac_load(dem_items, bands=["data"], bbox=bbox, crs=crs, resolution=res,
                        groupby="solar_day", resampling="bilinear")
-    # like=dem_ds puts land cover on exactly the same pixels as the elevation grid
+    # like=dem_ds puts land cover on exactly the same squares as the elevation grid.
+    # "nearest" takes the closest value instead of blending, because land-cover codes are categories:
+    # blending grass (30) and water (80) into 55 would be meaningless.
     lc_ds = stac_load(lc_items, bands=["map"], like=dem_ds,
                       groupby="solar_day", resampling="nearest")
 
+    # The loaded data has a time dimension (one snapshot here); isel(time=0) takes that snapshot.
     dem = dem_ds["data"].isel(time=0).values.astype("float64")
     landcover = lc_ds["map"].isel(time=0).values
     return dem, landcover, dem_ds["x"].values, dem_ds["y"].values
@@ -102,15 +130,19 @@ def load_layers(bbox=BBOX, crs=UTM_CRS, res=RES_M):
 
 def load_turbines(bbox=BBOX, margin_deg=0.1):
     """
-    Turbine lon, lat, total height (m) from the US Wind Turbine Database. Uses a local CSV
-    (uswtdb*.csv next to the script) if present, otherwise tries the online API.
-    Turbines slightly outside the area are kept too, since they can sit in an approach path.
-    Returns None if nothing is available.
+    Turbine longitude, latitude and total height (m) from the US Wind Turbine Database.
+    Uses a local CSV (uswtdb*.csv next to the script) if present, otherwise tries the online API.
+    Returns None if neither works, and the analysis continues without turbines.
+
+    We keep turbines slightly OUTSIDE the area too (margin_deg = 0.1 degrees, roughly 10 km),
+    because a turbine just past the edge of the map can still sit in a runway's approach path.
     """
     lo_x, lo_y, hi_x, hi_y = bbox[0] - margin_deg, bbox[1] - margin_deg, bbox[2] + margin_deg, bbox[3] + margin_deg
     files = sorted(glob.glob("uswtdb*.csv"))
     try:
         if files:
+            # The CSV covers every turbine in the US (~28 columns). We only need 3:
+            # xlong, ylat = position; t_ttlh = total height to blade tip, in meters.
             import pandas as pd
             df = pd.read_csv(files[-1], usecols=["xlong", "ylat", "t_ttlh"])
             df = df[(df.xlong >= lo_x) & (df.xlong <= hi_x) & (df.ylat >= lo_y) & (df.ylat <= hi_y)]
@@ -128,7 +160,7 @@ def load_turbines(bbox=BBOX, margin_deg=0.1):
             lat = np.array([t["ylat"] for t in rows], dtype=float)
             h = np.array([t.get("t_ttlh") or -1 for t in rows], dtype=float)
             source = "USGS API"
-        # t_ttlh = total height to blade tip, in meters; missing values are blank or negative
+        # Missing heights are blank (NaN) or negative in the database; replace them with 150 m.
         h = np.where(np.isfinite(h) & (h > 0), h, DEFAULT_TURBINE_HEIGHT_M)
         print(f"Loaded {len(lon)} turbines from {source}")
         return lon, lat, h
@@ -138,20 +170,39 @@ def load_turbines(bbox=BBOX, margin_deg=0.1):
         return None
 
 
-# ----------------------------------------------------------------------------- analysis
+# ============================================================================= STEP 2: SLOPE, THEN A YES/NO MAP
 def slope_percent(dem, res=RES_M):
-    """Slope as percent grade (rise / run * 100) from a DEM in meters."""
+    """
+    Slope of every square as percent grade (rise / run * 100).
+
+    np.gradient gives how fast the height changes per meter in each direction: dzdy along the rows
+    (north-south) and dzdx along the columns (east-west). np.hypot combines the two into the
+    steepest direction (Pythagoras), and * 100 turns it into percent.
+    """
     dzdy, dzdx = np.gradient(dem, res)
     return np.hypot(dzdx, dzdy) * 100.0
 
 
 def suitable_mask(slope_pct, landcover, max_slope=MAX_SLOPE_PCT, ok_classes=SUITABLE_LANDCOVER):
-    """True where a pixel is flat enough and has buildable land cover."""
+    """
+    The yes/no map: True where a square is flat enough AND has buildable land cover.
+    "&" means "and", applied to every square at once. isfinite() drops squares with missing data.
+    In the default area about 30% of squares pass.
+    """
     return (slope_pct <= max_slope) & np.isin(landcover, ok_classes) & np.isfinite(slope_pct)
 
 
+# ============================================================================= STEP 3: THE SLIDING STAMP
 def strip_footprint(length_px, width_px, angle_deg):
-    """Boolean rectangle of length x width pixels, rotated by angle_deg, centered in a square array."""
+    """
+    The runway "stamp": a True/False picture of the runway rectangle, rotated to angle_deg.
+    At 30 m squares, the 1,830 m x 90 m runway is about 61 x 3 squares.
+
+    How it works: make a square grid of (x, y) offsets around a center point, rotate every offset
+    into the runway's own direction ("along" the runway and "across" it), then keep the squares
+    whose along/across distances fall inside the rectangle. The grid is made big enough to hold
+    the rectangle at any angle.
+    """
     half = int(np.ceil(length_px / 2)) + width_px
     yy, xx = np.mgrid[-half:half + 1, -half:half + 1]
     a = np.deg2rad(angle_deg)
@@ -162,33 +213,43 @@ def strip_footprint(length_px, width_px, angle_deg):
 
 def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M, res=RES_M, angles=ANGLES_DEG):
     """
-    For every pixel, check whether a runway centered there (at any tried angle) lies entirely on
-    suitable pixels, and record the average slope under it.
+    For every square: could a runway centered here fit entirely on "yes" squares (at any of the
+    12 angles)? And what is the average slope under it at the flattest angle that fits?
 
-    Both are "sliding stamp" sums: lay the runway shape on the map, add up what's underneath, move
-    one pixel, repeat. An FFT convolution computes that sum for every position at once, which is
-    much faster than looping over ~2.5 million positions.
+    THE IDEA: picture a rubber stamp shaped like the runway. Press it on the yes/no map at one
+    position and count the "yes" squares under it. If the count equals the stamp's size, the whole
+    runway fits there. Then move one square over and repeat... for ~2.6 million positions x 12 angles.
 
-    Returns (fits_any_angle, best_angle_deg, best_mean_slope_pct).
+    Doing that one position at a time would be slow. "Slide the stamp and add up what's under it" is
+    exactly what a CONVOLUTION computes, and the FFT method computes it for every position at once.
+    Sliding the same stamp over the slope map instead gives the total slope under the runway, and
+    dividing by the stamp's size gives the average slope.
+
+    Returns three grids, each the same size as the map:
+      fits_any    True where a runway centered on that square fits at some angle
+      best_angle  the angle with the lowest average slope there (NaN where nothing fits)
+      best_slope  that lowest average slope, in percent (inf where nothing fits)
     """
     length_px = length_m / res
     width_px = max(1, round(width_m / res))
-    m = mask.astype("float32")
+    m = mask.astype("float32")                     # yes/no map as numbers: yes = 1, no = 0
+    # Squares with missing slope get 100%, so they can never look flat.
     s = np.where(np.isfinite(slope_pct), slope_pct, 100.0).astype("float32")
     fits_any = np.zeros(mask.shape, dtype=bool)
     best_angle = np.full(mask.shape, np.nan)
     best_slope = np.full(mask.shape, np.inf)
     for ang in angles:
         fp = strip_footprint(length_px, width_px, ang)
-        k = fp[::-1, ::-1].astype("float32")
-        counts = fftconvolve(m, k, mode="same")
-        fits = counts >= fp.sum() - 0.5                       # every footprint pixel was suitable
-        mean_slope = fftconvolve(s, k, mode="same") / fp.sum()
-        better = fits & (mean_slope < best_slope)             # keep the flattest orientation
+        k = fp[::-1, ::-1].astype("float32")       # convolution flips the stamp, so pre-flip it to cancel that out
+        counts = fftconvolve(m, k, mode="same")    # number of "yes" squares under the stamp, at every position
+        # The FFT method has tiny rounding errors (60.9999 instead of 61), hence the - 0.5.
+        fits = counts >= fp.sum() - 0.5                       # every footprint square was "yes"
+        mean_slope = fftconvolve(s, k, mode="same") / fp.sum()  # average slope under the stamp
+        better = fits & (mean_slope < best_slope)             # fits AND flatter than any angle so far
         best_angle[better] = ang
         best_slope[better] = mean_slope[better]
-        fits_any |= fits
-    # a runway can't hang off the edge of the map
+        fits_any |= fits                                      # "|=" means: True if it fit at ANY angle
+    # A runway can't hang off the edge of the map, so blank out a border as wide as half a runway.
     edge = int(np.ceil(length_px / 2)) + width_px
     for arr, val in ((fits_any, False), (best_slope, np.inf)):
         arr[:edge, :] = arr[-edge:, :] = val
@@ -196,17 +257,26 @@ def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M,
     return fits_any, best_angle, best_slope
 
 
+# ============================================================================= RUNWAY GEOMETRY HELPERS
 def sample_grid(grid, xs, ys, x, y):
-    """Value of a grid at map coordinates (nearest pixel), clipped to the grid edges."""
+    """
+    Value of a grid (e.g. elevation) at map coordinates x, y, using the nearest square.
+    Converts meters to a row/column number: (x - first column's x) / square size.
+    clip() keeps points just off the map on the nearest edge square instead of crashing.
+    """
     c = int(np.clip(round((x - xs[0]) / (xs[1] - xs[0])), 0, len(xs) - 1))
     r = int(np.clip(round((y - ys[0]) / (ys[1] - ys[0])), 0, len(ys) - 1))
     return float(grid[r, c])
 
 
 def runway_ends(x, y, angle_deg, length_m=STRIP_LENGTH_M):
-    """Map coordinates of both runway ends, plus the unit vector along the runway.
-    The angle is measured in grid terms (columns right, rows down), so on the map the
-    direction is (cos a, -sin a), because northing decreases as row number increases."""
+    """
+    Map coordinates of both runway ends, plus u: an arrow 1 m long pointing along the runway.
+    The ends are the center plus or minus half the runway length in the direction of u.
+
+    Why "-sin": the angle is measured on the grid (columns go right, rows go DOWN), but on the
+    map north goes UP. So a grid direction (cos a, sin a) is (cos a, -sin a) on the map.
+    """
     a = np.deg2rad(angle_deg)
     u = np.array([np.cos(a), -np.sin(a)])
     half = length_m / 2
@@ -214,46 +284,104 @@ def runway_ends(x, y, angle_deg, length_m=STRIP_LENGTH_M):
 
 
 def runway_heading(angle_deg):
-    """True heading of the runway (0-180) and an approximate runway name like '09/27'.
-    Real runway numbers use magnetic headings, which differ by a few degrees in Colorado."""
-    heading = (90 + angle_deg) % 180            # map direction (cos a, -sin a) as a compass bearing
+    """
+    Compass heading of the runway (0-180, true north) and an airport-style name like '10/28'.
+
+    Grid angle 0 points east, which is compass 90 degrees, hence 90 + angle. "% 180" because a
+    runway works in both directions (105 degrees one way is 285 the other).
+    Runway names are the heading / 10 in each direction: 105 -> "10", and the opposite end "28".
+    Real runway numbers use magnetic headings, which differ by a few degrees in Colorado.
+    """
+    heading = (90 + angle_deg) % 180
     n1 = int(round(heading / 10)) % 36 or 36
-    n2 = (n1 + 18 - 1) % 36 + 1
+    n2 = (n1 + 18 - 1) % 36 + 1                 # the opposite end is 180 degrees (18 runway numbers) away
     a, b = sorted((n1, n2))
     return heading, f"{a:02d}/{b:02d}"
 
 
+# ============================================================================= STEP 5: THE APPROACH CHECK
+# (Step 5 appears before step 4 here because select_sites() in step 4 calls this function.)
 def approach_penetrations(x, y, angle_deg, dem, xs, ys, turbines, length_m=STRIP_LENGTH_M):
     """
-    Count turbines that poke through a simplified Part 77-style approach surface off either
-    runway end, or that sit right beside the runway. turbines = (tx, ty, height_m).
+    Count turbines that block the runway at (x, y). 0 means the approach is clear.
+    turbines = (tx, ty, height_m): arrays of turbine positions (UTM meters) and blade-tip heights.
+
+    When a plane lands it comes down along a gentle invisible ramp toward the runway end, and the
+    FAA rule (Part 77, simplified here) says nothing may stick up through it:
+
+      SIDE VIEW: the ramp rises 1 m for every 34 m outward
+                                                   __--  ~90 m up at the far end (3,048 m out)
+                                   ^         __--
+                                   #   __--
+                                   #--         <- only 50 m up at 1,700 m out...
+                             __--  #
+       ==================__--      #           ...so a 150 m turbine here pokes through: BLOCKED
+          runway    ramp starts
+                    61 m past the end
+
+      TOP VIEW: the ramp also gets wider as it goes out (152 m -> 1,067 m)
+                                        ________________
+                        _______-------''                |
+       ================|  152 m wide                    |  1,067 m wide
+                        '''''''-------________________  |
+                       |<----------- 3,048 m --------->|
+
+    For each turbine we need two numbers measured from the RUNWAY's point of view:
+      s = how far OUT along the centerline     d = how far to the SIDE of the centerline
+    Map coordinates are east/north, but the runway can point any direction, so we convert.
+    u is an arrow 1 m long pointing along the runway, perp is one pointing sideways, and the "@"
+    operator (a dot product) answers "how much of this offset goes in the arrow's direction?".
+    It turns "500 m east, 300 m north" into "540 m out from the runway, 220 m to the left".
+
+    A turbine blocks the approach when all three are true:
+      1. 0 <= s <= 3,048 m                       (it's not behind the ramp or past its far end)
+      2. d <= half the ramp's width at s         (it's under the ramp, not off to the side)
+      3. turbine top > ramp height at s          (ground + blade-tip height > runway-end height + s / 34)
+    Worked example: 1,700 m out and 100 m to the side. The ramp is 662 m wide there (half: 331 m),
+    so 100 m is under it. The ramp is 1,700 / 34 = 50 m up, and a 150 m turbine is taller: BLOCKED.
+    The same turbine 500 m to the side would be outside the ramp and ignored, however tall.
+
+    Both ends are checked (planes can land from either direction), plus turbines right beside the runway.
     """
     tx, ty, th = turbines
     end_a, end_b, u = runway_ends(x, y, angle_deg, length_m)
-    perp = np.array([-u[1], u[0]])
+    perp = np.array([-u[1], u[0]])                 # u turned 90 degrees: the "sideways" arrow
+    # Offsets of every turbine from the runway CENTER, then split into along / sideways distances.
     rel_c = np.stack([tx - x, ty - y], axis=1)
     along_c, side_c = rel_c @ u, rel_c @ perp
-    # 1) beside the runway itself (inside its primary surface footprint)
+    # Check 0: turbines right beside the runway itself (within 76 m of the centerline, along its length).
     hits = (np.abs(along_c) <= length_m / 2 + PRIMARY_EXT_M) & (np.abs(side_c) <= APPROACH_INNER_W_M / 2)
-    # 2) under the approach surface off each end, but taller than the surface allows
+    # Each turbine's top = ground height where it stands + its blade-tip height.
     t_top = np.array([sample_grid(dem, xs, ys, a, b) for a, b in zip(tx, ty)]) + th
+    # Now the ramp off each end. "outward" points away from the runway: +u at one end, -u at the other.
     for end, outward in ((end_a, u), (end_b, -u)):
-        rel = np.stack([tx - end[0], ty - end[1]], axis=1)
-        s = rel @ outward - PRIMARY_EXT_M                         # distance out along the surface
-        d = np.abs(rel @ perp)                                     # sideways offset from centerline
+        rel = np.stack([tx - end[0], ty - end[1]], axis=1)          # offsets from this runway END
+        s = rel @ outward - PRIMARY_EXT_M                         # how far out, measured from where the ramp starts
+        d = np.abs(rel @ perp)                                     # how far to the side (left or right)
+        # The ramp's half-width grows in a straight line from 76 m (152 / 2) to 533 m (1,067 / 2).
         half_w = (APPROACH_INNER_W_M + (APPROACH_OUTER_W_M - APPROACH_INNER_W_M) * s / APPROACH_LEN_M) / 2
-        inside = (s >= 0) & (s <= APPROACH_LEN_M) & (d <= half_w)
+        inside = (s >= 0) & (s <= APPROACH_LEN_M) & (d <= half_w)  # checks 1 and 2
+        # Ramp height at distance s: ground height at the runway end + s / 34.
+        # clip() keeps s from going negative (those turbines are already excluded by "inside").
         surface_top = sample_grid(dem, xs, ys, end[0], end[1]) + np.clip(s, 0, None) / APPROACH_SLOPE
-        hits |= inside & (t_top > surface_top)
-    return int(hits.sum())
+        hits |= inside & (t_top > surface_top)                     # check 3; "|=" adds to the earlier hits
+    return int(hits.sum())                         # True counts as 1, so this is the number of blocking turbines
 
 
+# ============================================================================= STEP 4: PICK DISTINCT SITES
 def turbine_distance_grid(turbines, xs, ys, shape, res=RES_M):
-    """Distance in meters from every pixel to the nearest turbine inside the grid."""
+    """
+    Distance in meters from EVERY square to its nearest turbine, computed in one pass.
+
+    Mark the squares that contain a turbine. distance_transform_edt measures, for every square,
+    the distance to the nearest False square, so we flip the map (~marks) to make the turbine
+    squares the False ones. That gives a distance in squares; * res turns it into meters.
+    Turbines outside the map are left out here (they still count in the approach check).
+    """
     tx, ty, _ = turbines
-    c = np.round((tx - xs[0]) / (xs[1] - xs[0])).astype(int)
-    r = np.round((ty - ys[0]) / (ys[1] - ys[0])).astype(int)
-    ok = (r >= 0) & (r < shape[0]) & (c >= 0) & (c < shape[1])
+    c = np.round((tx - xs[0]) / (xs[1] - xs[0])).astype(int)   # turbine positions -> column numbers
+    r = np.round((ty - ys[0]) / (ys[1] - ys[0])).astype(int)   # ...and row numbers
+    ok = (r >= 0) & (r < shape[0]) & (c >= 0) & (c < shape[1])  # keep only turbines on the map
     if not ok.any():
         return None
     marks = np.zeros(shape, dtype=bool)
@@ -265,44 +393,58 @@ def select_sites(fits, best_angle, best_slope, xs, ys, dem, turbines=None, top_n
                  min_sep=MIN_SEPARATION_M, max_dist=MAX_DIST_TO_TURBINE_M,
                  min_clear=MIN_TURBINE_CLEARANCE_M, res=RES_M, max_tries=20_000, length_m=STRIP_LENGTH_M):
     """
-    Choose up to top_n distinct runway sites, best first. Repeatedly take the flattest remaining
-    spot; if a turbine blocks its approach, skip it and try the next; otherwise accept it and
-    rule out everything within min_sep so overlapping copies of the same site aren't reported.
+    Choose up to top_n distinct runway sites, best (flattest) first. A "greedy" loop:
+
+      1. Give every square a score = its average slope. Squares where no runway fits, or that are
+         not 1-10 km from a turbine, get "infinity", meaning "not allowed".
+      2. Take the square with the lowest score (the flattest allowed spot).
+      3. Run the approach check (step 5).
+         - Blocked: rule out a small 90 m circle around it, so the next try is a nearby spot.
+         - Clear:   accept it, then rule out a big 5 km circle around it.
+      4. Repeat until we have top_n sites or nothing allowed is left.
+
+    The 5 km rule-out is what makes the sites DISTINCT. Without it, the "top 15" would all be the
+    same field shifted 30 m at a time. "Greedy" means best-first, not the best possible combination
+    of sites, which is fine for a first-pass screen.
+    Returns (list of site dicts, number of spots skipped for blocked approaches).
     """
     score = np.where(fits, best_slope, np.inf).astype("float64")
     dist = None
     if turbines is not None and len(turbines[0]):
         dist = turbine_distance_grid(turbines, xs, ys, fits.shape, res)
         if dist is not None:
-            score[(dist < min_clear) | (dist > max_dist)] = np.inf
+            score[(dist < min_clear) | (dist > max_dist)] = np.inf   # too close to, or too far from, a turbine
 
     def rule_out(r, c, radius_m):
+        """Set the score to infinity ("not allowed") in a circle of radius_m around square (r, c)."""
         rad = int(np.ceil(radius_m / res))
-        r0, r1 = max(0, r - rad), min(score.shape[0], r + rad + 1)
-        c0, c1 = max(0, c - rad), min(score.shape[1], c + rad + 1)
+        r0, r1 = max(0, r - rad), min(score.shape[0], r + rad + 1)   # a box around the circle,
+        c0, c1 = max(0, c - rad), min(score.shape[1], c + rad + 1)   # trimmed at the map edges
         yy, xx = np.ogrid[r0 - r:r1 - r, c0 - c:c1 - c]
-        score[r0:r1, c0:c1][yy ** 2 + xx ** 2 <= rad ** 2] = np.inf
+        score[r0:r1, c0:c1][yy ** 2 + xx ** 2 <= rad ** 2] = np.inf   # inside the circle: x^2 + y^2 <= radius^2
 
     sites, tries, skipped = [], 0, 0
-    while len(sites) < top_n and tries < max_tries:
-        i = int(np.argmin(score))
-        if not np.isfinite(score.flat[i]):
+    while len(sites) < top_n and tries < max_tries:      # max_tries is a safety limit so the loop always ends
+        i = int(np.argmin(score))                         # position of the lowest score (flattest allowed spot)
+        if not np.isfinite(score.flat[i]):                # the best left is "infinity": nothing allowed remains
             break
         tries += 1
-        r, c = np.unravel_index(i, score.shape)
+        r, c = np.unravel_index(i, score.shape)           # argmin gives one number; turn it into (row, column)
         x, y, ang = float(xs[c]), float(ys[r]), float(best_angle[r, c])
         pen = approach_penetrations(x, y, ang, dem, xs, ys, turbines, length_m) if turbines is not None else None
         if pen:                                      # blocked approach: try nearby spots instead
             skipped += 1
             rule_out(r, c, 3 * res)
             continue
+        # Clear approach: record the site.
         end_a, end_b, _ = runway_ends(x, y, ang, length_m)
-        ea, eb = sample_grid(dem, xs, ys, *end_a), sample_grid(dem, xs, ys, *end_b)
+        ea, eb = sample_grid(dem, xs, ys, *end_a), sample_grid(dem, xs, ys, *end_b)   # ground height at each end
         heading, name = runway_heading(ang)
         sites.append({
             "rank": len(sites) + 1, "x": x, "y": y, "angle_deg": ang,
             "true_heading_deg": heading, "approx_runway": name,
             "mean_slope_pct": round(max(0.0, float(best_slope[r, c])), 3),   # max() hides tiny FFT rounding noise
+            # height difference between the two ends / runway length (a different measure from mean slope)
             "end_to_end_grade_pct": round(abs(ea - eb) / length_m * 100, 3),
             "strip_length_m": length_m,
             "elevation_m": round((ea + eb) / 2, 1),
@@ -314,8 +456,13 @@ def select_sites(fits, best_angle, best_slope, xs, ys, dem, turbines=None, top_n
     return sites, skipped
 
 
-# ----------------------------------------------------------------------------- output
+# ============================================================================= STEP 6: OUTPUTS
 def hillshade(dem, res=RES_M, azimuth=315, altitude=45):
+    """
+    Shaded-relief picture of the terrain, only used as the map's gray background.
+    It imagines a light shining from the northwest (azimuth 315 degrees), 45 degrees above the
+    horizon: slopes facing the light come out bright, slopes facing away come out dark.
+    """
     dzdy, dzdx = np.gradient(dem, res)
     slope = np.arctan(np.hypot(dzdx, dzdy))
     aspect = np.arctan2(-dzdx, dzdy)
@@ -325,6 +472,12 @@ def hillshade(dem, res=RES_M, azimuth=315, altitude=45):
 
 def save_outputs(dem, fits, sites, xs, ys, turbines, png="windrunner_candidates.png",
                  csv="windrunner_candidates.csv"):
+    """
+    Save the map (PNG) and the ranked table (CSV).
+    The map is drawn in layers: gray shaded terrain, light orange wherever a runway fits,
+    black turbine dots, cyan runway lines, and blue rank labels.
+    The CSV gets longitude/latitude columns too, so sites can be pasted into Google Maps.
+    """
     import matplotlib.pyplot as plt
     import pandas as pd
     from pyproj import Transformer
@@ -348,6 +501,7 @@ def save_outputs(dem, fits, sites, xs, ys, turbines, png="windrunner_candidates.
     print("Saved", png)
 
     if sites:
+        # Convert UTM meters back to longitude/latitude (EPSG:4326 is the standard GPS system).
         to_ll = Transformer.from_crs(UTM_CRS, "EPSG:4326", always_xy=True)
         df = pd.DataFrame(sites)
         df["lon"], df["lat"] = to_ll.transform(df["x"].values, df["y"].values)
@@ -357,8 +511,10 @@ def save_outputs(dem, fits, sites, xs, ys, turbines, png="windrunner_candidates.
         print("No sites passed the filters; try a larger area or loosen the settings.")
 
 
-# ----------------------------------------------------------------------------- reusable pipeline
-# The tunable knobs. run() takes a dict with any of these keys; anything missing uses the default.
+# ============================================================================= STEP 7: THE REUSABLE SPLIT
+# The knobs that run() accepts. Pass a dict with any of these keys; anything missing uses the default.
+# agent_tuner.py changes these to search for better settings, and digital_thread.py fills them in
+# from the system model (windrunner_ground_ops.sysml).
 DEFAULT_SETTINGS = {
     "max_slope_pct": MAX_SLOPE_PCT,
     "min_separation_m": MIN_SEPARATION_M,
@@ -371,9 +527,21 @@ DEFAULT_SETTINGS = {
 
 def prepare(cache="layers_cache.npz"):
     """
-    Download (or reuse) everything the analysis needs. The first run downloads from Planetary
-    Computer and saves a local cache; later runs load the cache in a second, which is what makes
-    the agent tuner practical. Delete the cache file to force a fresh download.
+    The SLOW part, done once per script run: load everything the analysis needs.
+
+    There are two separate time-savers here (neither has anything to do with the AI, which never
+    sees this data):
+      1. The cache FILE saves time BETWEEN runs. Downloading the maps is the slowest part of a run
+         and needs the internet, but the land doesn't change. So the first run saves the maps to
+         layers_cache.npz, and every later run of any script loads that file in about a second.
+         Delete the file to force a fresh download.
+         WARNING: the cache doesn't record which area it covers. If you change BBOX, delete it.
+      2. Returning everything in one dict saves time WITHIN a run. A script calls prepare() once,
+         then run() as many times as it likes with the data already in memory. agent_tuner.py does
+         this for its 7 trials.
+
+    Returns a dict: dem, landcover, xs, ys (the grid), slope (computed once here), and
+    turbines as (x, y, height) in UTM meters, or None.
     """
     import os
     from pyproj import Transformer
@@ -390,6 +558,7 @@ def prepare(cache="layers_cache.npz"):
     turbines = load_turbines()
     turbines_xyh = None
     if turbines is not None:
+        # The database gives longitude/latitude; convert to UTM meters to match the grid.
         to_utm = Transformer.from_crs("EPSG:4326", UTM_CRS, always_xy=True)
         tx, ty = to_utm.transform(turbines[0], turbines[1])
         turbines_xyh = (np.asarray(tx), np.asarray(ty), turbines[2])
@@ -398,7 +567,14 @@ def prepare(cache="layers_cache.npz"):
 
 
 def run(prep, settings=None):
-    """Run the screen with the given settings. Returns (sites, stats, fits)."""
+    """
+    The FAST part (about a second): run steps 2-5 with the given settings on prepared data.
+    Returns (sites, stats, fits):
+      sites  list of site dicts (one per runway, best first)
+      stats  the settings used plus summary numbers (site count, best/worst slope, ...)
+      fits   the "anywhere a runway fits" grid, used to draw the light orange on the map
+    """
+    # {**defaults, **settings} merges two dicts; keys in `settings` win over the defaults.
     s = {**DEFAULT_SETTINGS, **(settings or {})}
     suitable = suitable_mask(prep["slope"], prep["landcover"], max_slope=s["max_slope_pct"])
     fits, best_angle, best_slope = find_strips(suitable, prep["slope"], length_m=s["strip_length_m"])
@@ -408,8 +584,8 @@ def run(prep, settings=None):
                                   length_m=s["strip_length_m"])
     stats = {
         "settings": s,
-        "suitable_area_pct": round(float(suitable.mean() * 100), 2),
-        "strip_center_pixels": int(fits.sum()),
+        "suitable_area_pct": round(float(suitable.mean() * 100), 2),   # share of squares that passed step 2
+        "strip_center_pixels": int(fits.sum()),                         # squares where a runway could be centered
         "n_sites": len(sites),
         "skipped_for_blocked_approach": skipped,
     }
@@ -424,16 +600,17 @@ def run(prep, settings=None):
 
 
 def main(settings=None, png="windrunner_candidates.png", csv="windrunner_candidates.csv"):
+    """Run the whole screen once with default settings and save the map, table and run_settings.json."""
     import json
     prep = prepare()
     sites, stats, fits = run(prep, settings)
     print(json.dumps(stats, indent=2))
     save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"], png=png, csv=csv)
-    # the report script reads this so it knows which settings produced the table
+    # site_report.py reads this file so its report knows which settings produced the table
     with open("run_settings.json", "w") as f:
         json.dump(stats, f, indent=2)
     return sites, stats
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":     # only runs when you start this file directly, not when another script imports it
     main()

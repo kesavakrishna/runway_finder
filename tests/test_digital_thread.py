@@ -4,17 +4,31 @@ Tests for digital_thread.py, using the repo's requirements.json and windrunner_g
 Everything here is offline: no GIS data, network, or API key. Verification is tested on hand-made sites,
 and LLM-drafted tests come from a fake chat function. Run from the project folder:
     python -m unittest discover tests -v
+
+THE TRICKS USED HERE
+  - HAND-MADE SITES (site() below). Instead of running the real GIS screen, the verification tests
+    build a few sites with exactly the values they need, e.g. one site 12 km from a turbine, to prove
+    REQ-006 FAILS when it should. Real data can't easily give you a failing case on demand.
+  - A FAKE LLM (fake_chat below). digital_thread's LLM functions take `chat` as an argument, so a test
+    can pass in a plain function that returns a chosen reply. That lets us feed the harness good and
+    bad drafted tests and check it sorts them correctly, every time, with no AI involved.
+  - THE REAL INPUT FILES. The PlantedMistakes tests read the actual requirements.json and .sysml, so
+    if someone edits those files and accidentally removes (or adds) a problem, a test says so.
+
+See tests/test_llm.py for the unittest basics (test_ methods, assertEqual, skips).
 """
 import json
 import os
 import sys
 import unittest
 
+# The project folder (one level above tests/), added to the import path so "import digital_thread" works.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import digital_thread as dt  # noqa: E402
 
+# Load the real input files once, shared by every test below.
 with open(os.path.join(ROOT, dt.REQ_FILE)) as f:
     REQS = json.load(f)["requirements"]
 with open(os.path.join(ROOT, dt.MODEL_FILE)) as f:
@@ -23,6 +37,7 @@ REQ = {r["id"]: r for r in REQS}
 
 
 def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830):
+    """A hand-made site with just the fields verification looks at. Defaults are a 'good' site."""
     return {"strip_length_m": length, "end_to_end_grade_pct": grade, "part77_penetrations": penetrations,
             "nearest_turbine_m": turbine_m}
 
@@ -33,7 +48,10 @@ def fake_chat(tests):
 
 
 class ParseModel(unittest.TestCase):
+    """Does the parser read the .sysml file correctly (part 2)?"""
+
     def setUp(self):
+        """Runs before EACH test in this class, so every test starts from a freshly parsed model."""
         self.model = dt.parse_model(MODEL_TEXT)
 
     def test_reads_the_seven_modeled_requirements(self):
@@ -67,6 +85,8 @@ class PlantedMistakes(unittest.TestCase):
 
 
 class ModelDrivesSettings(unittest.TestCase):
+    """The thread itself (part 4): do the model's numbers become the screen's settings?"""
+
     def test_settings_come_from_the_model(self):
         settings, provenance = dt.derive_settings(dt.parse_model(MODEL_TEXT))
         self.assertEqual(settings, {"strip_length_m": 1830.0, "max_slope_pct": 1.5,
@@ -75,6 +95,8 @@ class ModelDrivesSettings(unittest.TestCase):
                                       "min_turbine_clearance_m": "REQ-005", "max_dist_to_turbine_m": "REQ-006"})
 
     def test_changing_the_model_changes_the_setting_and_is_flagged(self):
+        # The README's "things to try", done in memory: edit the model's number, and both the setting
+        # follows AND the model-vs-text check notices the model no longer matches the requirement.
         model = dt.parse_model(MODEL_TEXT.replace("strip.lengthM >= 1830", "strip.lengthM >= 2400"))
         settings, _ = dt.derive_settings(model)
         self.assertEqual(settings["strip_length_m"], 2400.0)
@@ -82,12 +104,16 @@ class ModelDrivesSettings(unittest.TestCase):
 
 
 class Verification(unittest.TestCase):
+    """Part 5 and the traceability status (part 7), on hand-made sites."""
+
     def setUp(self):
         self.model = dt.parse_model(MODEL_TEXT)
         _, self.provenance = dt.derive_settings(self.model)
         self.text = {r["id"]: r["text"] for r in REQS}
 
     def test_pass_fail_and_the_texts_threshold(self):
+        # Site 2 is built to break two things on purpose: 12 km from a turbine (REQ-006 allows 10 km),
+        # and a 1.1% end-to-end grade (fine under the model's 1.2, too steep under the text's 1.0).
         sites = [site(grade=0.5, turbine_m=3000), site(grade=1.1, turbine_m=12000)]
         v = dt.verify(self.model, sites, self.provenance, self.text, inconsistent={"REQ-003"})
         self.assertEqual(v["REQ-001"][0], "PASS")
@@ -102,7 +128,7 @@ class Verification(unittest.TestCase):
         self.assertEqual(v["REQ-001"][0], "NO DATA")
 
     def test_traceability_status(self):
-        sites = [site(turbine_m=12000)]
+        sites = [site(turbine_m=12000)]           # one site, too far from the turbines
         model = self.model
         quality = {r["id"]: dt.check_quality(r) for r in REQS}
         consistency = {r["id"]: dt.check_consistency(r, model.get(r["id"])) for r in REQS}
@@ -117,6 +143,8 @@ class Verification(unittest.TestCase):
 
 
 class TestCases(unittest.TestCase):
+    """Part 6: the automatic tests, and the harness that checks LLM-drafted tests."""
+
     def setUp(self):
         self.model = dt.parse_model(MODEL_TEXT)
 
@@ -125,17 +153,18 @@ class TestCases(unittest.TestCase):
         self.assertEqual([t["requirement_id"] for t in tests], sorted(self.model))
 
     def test_harness_accepts_good_drafts_and_rejects_bad_ones(self):
+        # Six drafts the "LLM" returns: two good ones, and one of each kind of mistake.
         drafts = [
-            # an "==" threshold counts; this correct REQ-004 test used to be rejected
+            # an "==" threshold counts; this correct REQ-004 test used to be rejected (a regression test)
             {"test_id": "OK-1", "requirement_id": "REQ-004", "procedure": "check the approach surfaces",
              "pass_criteria": "approach.turbinePenetrations == 0"},
             {"test_id": "OK-2", "requirement_id": "REQ-001", "procedure": "measure the strip",
              "pass_criteria": "usable length >= 1,830 m"},
             {"test_id": "BAD-1", "requirement_id": "REQ-001", "procedure": "measure the strip",
-             "pass_criteria": "the strip is long enough"},
-            {"test_id": "BAD-2", "requirement_id": "REQ-999", "procedure": "x", "pass_criteria": "y >= 5"},
+             "pass_criteria": "the strip is long enough"},                          # no threshold
+            {"test_id": "BAD-2", "requirement_id": "REQ-999", "procedure": "x", "pass_criteria": "y >= 5"},   # fake ID
             {"test_id": "BAD-3", "requirement_id": "REQ-010", "procedure": "x",
-             "pass_criteria": "N/A - pending clarification"},
+             "pass_criteria": "N/A - pending clarification"},                       # left out the 95%
             {"test_id": "BAD-4", "requirement_id": "REQ-002", "pass_criteria": "slope <= 1.5"},   # no procedure
         ]
         accepted, rejected = dt.llm_tests(REQS, self.model, fake_chat(drafts))

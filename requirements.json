@@ -1,5 +1,13 @@
 {
   "_note": "Illustrative requirements written for this demo, shaped like a requirements-tool export (e.g. Jama). Not real Radia data. Some are written badly on purpose so the quality checker has something to find.",
+  "_fields": {
+    "_why_this_entry": "JSON has no comment syntax, so explanations live in entries starting with an underscore. digital_thread.py reads only the 'requirements' list and ignores these.",
+    "id": "Unique ID. The same ID appears in windrunner_ground_ops.sysml, which is what links each requirement to the model.",
+    "name": "Short title.",
+    "text": "The requirement itself. By convention 'shall' means mandatory, 'should' means a goal, and 'will' states a fact. A good requirement is one obligation, has a measurable threshold, and avoids vague words like 'adequate' or 'suitable'.",
+    "source": "Where the requirement comes from (aircraft performance, design practice, safety). This traces it upward, so you know who to ask before changing it.",
+    "type": "performance (how well), safety (what must never happen), or constraint (a limit on the design). The quality checker expects performance and safety requirements to contain a number."
+  },
   "project": "WindRunner ground operations: airstrip siting (demo)",
   "requirements": [
     {"id": "REQ-001", "name": "Minimum strip length",

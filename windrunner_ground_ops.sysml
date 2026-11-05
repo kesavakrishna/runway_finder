@@ -2,10 +2,35 @@
 // A small, simplified SysML v2-style textual model written for this demo. It has not been
 // validated in a SysML tool (Genesys, Cameo, etc.); it shows the structure, not tool-ready syntax.
 // Requirement IDs match requirements.json, which stands in for the requirements tool (e.g. Jama).
+//
+// WHAT THIS FILE IS
+//   In model-based systems engineering (MBSE), a system is described in a MODEL instead of in
+//   documents: its parts, their properties, the requirements on them, and the links between them,
+//   all in a structured form that software can read and check. SysML is the standard language for
+//   these models. Tools like Genesys and Cameo usually show them as diagrams; SysML v2 also has a
+//   text form, which is what this file imitates.
+//   requirements.json says WHAT must be true, in words. This model says the same thing as rules
+//   a computer can check, and links each rule to the part responsible for it.
+//   digital_thread.py reads this file, uses its rules to set up the GIS screen, and checks that
+//   the rules still agree with the words.
+//
+// HOW TO READ IT: definitions vs. usages
+//   A "def" is a blueprint (part def Site = what any site looks like). A usage is an actual thing
+//   made from a blueprint (candidateSite = one site, built from the Site blueprint). Like a
+//   drawing of a bracket and the bracket made from it.
+//
+// NOTE FOR EDITING: digital_thread.py's small parser doesn't skip comments, so keep model syntax
+// (curly braces, requirement or satisfy statements) out of comments, or it will be read as model.
 
 package WindRunnerGroundOps {
 
     // ------------------------------------------------------------------ structure
+    // The things in the system and their properties. Each "attribute" is a property with a type:
+    // ScalarValues::Real is a decimal number, ScalarValues::Integer a whole number (both come from
+    // SysML's standard library). The attribute names below are what digital_thread.py connects to
+    // the GIS code (its ATTRIBUTE_MAP), e.g. Airstrip's lengthM drives the screen's strip length.
+
+    // The runway itself.
     part def Airstrip {
         doc /* A semi-prepared landing strip, as screened by the GIS site screen. */
         attribute lengthM : ScalarValues::Real;
@@ -13,6 +38,9 @@ package WindRunnerGroundOps {
         attribute endToEndGradePct : ScalarValues::Real;
     }
 
+    // The invisible landing ramp off each runway end (see approach_penetrations() in the GIS code).
+    // Its lengthM and slopeRatio are declared but no constraint below uses them, so the ramp's
+    // size (3,048 m at 34:1 in REQ-004's text) is not checked against the GIS code's values.
     part def ApproachSurface {
         doc /* Simplified obstacle surface rising from each end of the strip. */
         attribute lengthM : ScalarValues::Real;
@@ -20,6 +48,8 @@ package WindRunnerGroundOps {
         attribute turbinePenetrations : ScalarValues::Integer;
     }
 
+    // A candidate location. "part strip : Airstrip" means every Site CONTAINS one Airstrip, called
+    // strip, and one ApproachSurface, called approach. So the model reads: a site has a strip and a ramp.
     part def Site {
         doc /* A candidate location near a wind farm. */
         attribute distanceToNearestTurbineM : ScalarValues::Real;
@@ -29,6 +59,13 @@ package WindRunnerGroundOps {
     }
 
     // ------------------------------------------------------------------ requirements
+    // Each requirement definition has the same anatomy (using REQ-001 as the example):
+    //   <'REQ-001'>         the ID, the same as in requirements.json; this is what links the two files
+    //   MinStripLength      a name for the model
+    //   doc                 the requirement text (here a copy or summary of the words)
+    //   subject             what the requirement is about (here the Airstrip)
+    //   require constraint  the rule a computer can check, e.g. the strip length must be at least 1830
+
     requirement def <'REQ-001'> MinStripLength {
         doc /* The airstrip shall provide a usable length of at least 1,830 m. */
         subject strip : Airstrip;
@@ -41,18 +78,26 @@ package WindRunnerGroundOps {
         require constraint { strip.maxPointGradePct <= 1.5 }
     }
 
+    // DEMO, PLANTED MISTAKE: the rule below allows 1.2, but REQ-003's text in requirements.json
+    // says 1.0%. Notice the doc only says "End-to-end grade limit." with no number. When a model
+    // paraphrases a requirement instead of quoting it, nobody reading the model sees the numbers
+    // disagree. That is how drift hides, and why digital_thread.py compares them automatically.
     requirement def <'REQ-003'> MaxEndToEndGrade {
         doc /* End-to-end grade limit. */
         subject strip : Airstrip;
         require constraint { strip.endToEndGradePct <= 1.2 }
     }
 
+    // "== 0": no turbine may poke through the ramp. The GIS screen reports this per site as
+    // part77_penetrations.
     requirement def <'REQ-004'> ClearApproach {
         doc /* No turbine may penetrate the approach surface at either end. */
         subject approach : ApproachSurface;
         require constraint { approach.turbinePenetrations == 0 }
     }
 
+    // REQ-005 and REQ-006 constrain the same attribute from both sides: at least 1,000 m from the
+    // nearest turbine, and at most 10,000 m. Together they become the screen's 1-10 km band.
     requirement def <'REQ-005'> TurbineClearance {
         doc /* Minimum distance from the strip center to the nearest turbine. */
         subject site : Site;
@@ -65,6 +110,8 @@ package WindRunnerGroundOps {
         require constraint { site.distanceToNearestTurbineM <= 10000 }
     }
 
+    // "in (...)" means the value must be one of the listed land-cover codes. digital_thread.py
+    // checks this list against the GIS code's SUITABLE_LANDCOVER.
     requirement def <'REQ-007'> SuitableLandCover {
         doc /* Allowed ESA WorldCover classes: 20 shrubland, 30 grassland, 40 cropland, 60 bare. */
         subject site : Site;
@@ -72,10 +119,15 @@ package WindRunnerGroundOps {
     }
 
     // REQ-008, REQ-009 and REQ-010 are not modeled yet.
+    // DEMO, PLANTED GAP: digital_thread.py reports these three as "not in model". REQ-008 and
+    // REQ-009 are too vague to turn into a rule yet; REQ-010 is well written, but checking it needs
+    // wind data the screen doesn't have.
 
     // ------------------------------------------------------------------ usages and traceability
+    // The actual site being screened, built from the Site blueprint above.
     part candidateSite : Site;
 
+    // One actual requirement made from each requirement definition (the same definition-vs-usage idea).
     requirement minStripLength : MinStripLength;
     requirement maxLocalGrade : MaxLocalGrade;
     requirement maxEndToEndGrade : MaxEndToEndGrade;
@@ -84,6 +136,10 @@ package WindRunnerGroundOps {
     requirement windFarmProximity : WindFarmProximity;
     requirement suitableLandCover : SuitableLandCover;
 
+    // Traceability: each line below names the part RESPONSIBLE for meeting a requirement. The strip
+    // meets the length and grade rules, the approach meets the clear-approach rule, and the site as a
+    // whole meets the distance and land-cover rules. digital_thread.py reads these into the
+    // "Satisfied by" column of its traceability matrix.
     satisfy minStripLength by candidateSite.strip;
     satisfy maxLocalGrade by candidateSite.strip;
     satisfy maxEndToEndGrade by candidateSite.strip;

@@ -1,28 +1,44 @@
 """
 A small digital thread: requirements -> system model -> GIS screen -> verification -> tests -> traceability.
+(Run order: step 5 in README.md.)
 
-  requirements.json            stands in for the requirements tool (e.g. Jama)
-  windrunner_ground_ops.sysml  a simplified SysML v2-style model of the airstrip system (e.g. Genesys)
+WHAT IS A DIGITAL THREAD?
+  Normally, requirements live in one tool, the design model in another, and analysis scripts in a
+  third, and people copy numbers between them by hand. When someone changes a number in one place,
+  the others quietly go stale. A digital thread CONNECTS them, so data flows automatically:
+    forward:   a requirement's number becomes the analysis setting (no retyping)
+    backward:  every result can be traced to the requirement it checks, and every requirement to
+               its model element, setting, result and tests
+  When something drifts, the thread notices.
+
+THE THREE INPUTS
+  requirements.json            stands in for the requirements tool (e.g. Jama): WHAT must be true, in words
+  windrunner_ground_ops.sysml  stands in for the system model (e.g. Genesys): the same, as checkable rules
   windrunner_strip_finder.py   the GIS screen (the "analysis/simulation" tool)
 
-What it does:
-  1. Requirements quality: rule-based checks inspired by INCOSE writing guidance ("shall", vague words,
-     compound requirements, missing measurable criteria). Optional LLM pass suggests rewrites.
-  2. Model validation: reads the model's requirement constraints and checks that each threshold matches
-     the number in the requirement text, and that the land-cover classes match what the screen uses.
-  3. Digital thread: builds the GIS screen's settings FROM the model (strip length, slope, turbine
-     distances), runs the screen, and records which requirement set each setting.
-     Change a number in the model, rerun, and the screen follows.
-  4. Verification: checks every modeled requirement against every site the screen found.
-  5. Test cases: rule-based tests for every modeled requirement; optional LLM-drafted tests (including
-     manual tests for unmodeled requirements). The harness rejects LLM tests that cite requirement IDs
-     that don't exist or that leave out the requirement's threshold.
-  6. Traceability matrix: requirement -> model element -> setting -> check -> result -> tests, with gaps flagged.
+WHAT IT DOES (the PART numbers match the section headers below)
+  1. Requirements quality: rule-based checks of the wording ("shall", vague words, two requirements
+     in one, nothing measurable). Optional LLM pass suggests rewrites.
+  2. Read the model: a small parser pulls each requirement's rule and "satisfy" links out of the .sysml.
+  3. Model vs. text: does each rule's number match the requirement text? Does the land-cover list
+     match what the GIS code uses?
+  4. Model -> settings: build the GIS screen's settings FROM the model (strip length, slope, turbine
+     distances), and record which requirement set each one. Change a number in the model, rerun,
+     and the screen follows.
+  5. Verification: check every modeled requirement against every site the screen found.
+  6. Test cases: one automatic test per modeled requirement, plus optional LLM-drafted tests that
+     the harness checks (they must cite a real requirement and include its threshold).
+  7. Traceability matrix and report: requirement -> model element -> setting -> result -> tests,
+     with every gap and problem flagged.
+
+WHERE THE LLM FITS: only in parts 1 (rewrites) and 6 (test drafts), and only AFTER every number has
+been computed. Settings, verification and statuses are all plain code, so they come out the same
+with or without the LLM (--no-llm).
 
 Outputs: thread_report.md, traceability.csv, test_cases.json, thread_sites.png, thread_sites.csv
 
 Run:
-  python digital_thread.py            # uses the LLM if NVIDIA_API_KEY is set
+  python digital_thread.py            # uses the LLM if NVIDIA_API_KEY is set (in .env or the terminal)
   python digital_thread.py --no-llm   # rules only
 """
 
@@ -37,7 +53,10 @@ import windrunner_strip_finder as w
 REQ_FILE = "requirements.json"
 MODEL_FILE = "windrunner_ground_ops.sysml"
 
-# ============================================================================ 1. requirements quality
+# ============================================================================ PART 1: REQUIREMENTS QUALITY
+# Simple word rules based on common requirements-writing guidance (INCOSE). They are a first pass:
+# they catch obvious problems but can miss subtle ones. REQ-010's undefined "aircraft limits"
+# passes, for example, because it has a number.
 VAGUE_TERMS = ["adequate", "appropriate", "reasonable", "reasonably", "suitable", "sufficient", "as needed",
                "as required", "user-friendly", "easy", "fast", "quickly", "efficient", "robust", "flexible",
                "approximately", "minimize", "maximize", "if possible", "where possible", "etc", "and/or",
@@ -46,9 +65,19 @@ WEAK_WORDS = ["should", "may", "might", "will", "could", "must"]   # INCOSE styl
 
 
 def check_quality(req):
-    """Return a list of plain-English problems with one requirement's wording."""
+    """
+    Return a list of plain-English problems with one requirement's wording (empty list = no problems).
+    The checks, in order:
+      - exactly one "shall"        none = a wish, not an obligation; two or more = split it
+      - weak words                 "should", "may", ... make it optional
+      - vague terms                "adequate", "suitable", ... can't be measured
+      - "and have / and be / ..."  two requirements joined into one
+      - no digit at all            performance and safety requirements need a number to test against
+      - TBD / TBR                  "to be determined / reviewed": not finished yet
+    """
     text = req["text"].lower()
     issues = []
+    # \b means "word boundary", so "shall" is matched as a whole word, never inside a longer word.
     n_shall = len(re.findall(r"\bshall\b", text))
     if n_shall == 0:
         issues.append("no 'shall', so it reads as a wish rather than an obligation")
@@ -69,9 +98,14 @@ def check_quality(req):
     return issues
 
 
-# ============================================================================ 2. parse the model
+# ============================================================================ PART 2: READ THE MODEL
 def _block(text, open_brace_idx):
-    """Text inside the braces that open at open_brace_idx (handles nested braces)."""
+    """
+    Return the text between a "{" and its MATCHING "}".
+    A simple pattern can't do this, because blocks contain other blocks: a requirement's body holds
+    "require constraint { ... }". So we count: +1 for every "{", -1 for every "}", and stop when
+    the count gets back to 0. That "}" is the one that closes the block we started with.
+    """
     depth = 0
     for i in range(open_brace_idx, len(text)):
         if text[i] == "{":
@@ -84,24 +118,42 @@ def _block(text, open_brace_idx):
 
 
 def parse_model(text):
-    """Requirement definitions, their constraints, and what satisfies them, keyed by requirement ID."""
+    """
+    Read the .sysml text and return the modeled requirements, keyed by ID. For example:
+      "REQ-001": {"id": "REQ-001", "def": "MinStripLength", "doc": "The airstrip shall ...",
+                  "expr": "strip.lengthM >= 1830",
+                  "constraint": {"attr": "strip.lengthM", "op": ">=", "value": 1830.0},
+                  "satisfied_by": ["candidateSite.strip"]}
+
+    This is a small pattern-based reader that understands only the few statements this demo uses,
+    not full SysML. It doesn't skip comments, so model syntax inside a comment would be read as model.
+    A real thread would read the model through the SysML tool's API instead.
+    """
     defs = {}
+    # Step 1: find every requirement definition header, e.g.  requirement def <'REQ-001'> MinStripLength {
     for m in re.finditer(r"requirement def <'([^']+)'>\s+(\w+)\s*\{", text):
-        body = _block(text, m.end() - 1)
-        doc = re.search(r"doc /\*(.*?)\*/", body, re.S)
-        c = re.search(r"require constraint\s*\{\s*(.*?)\s*\}", body, re.S)
+        body = _block(text, m.end() - 1)                          # everything inside its { ... }
+        doc = re.search(r"doc /\*(.*?)\*/", body, re.S)           # the text between doc /* and */
+        c = re.search(r"require constraint\s*\{\s*(.*?)\s*\}", body, re.S)   # the rule inside its braces
         expr, con = (c.group(1).strip() if c else None), None
+        # Step 2: split the rule into its three pieces, so code can use it.
         if expr:
+            # Form 1, a comparison:  strip.lengthM >= 1830  ->  attr, op, value
             mm = re.fullmatch(r"([\w.]+)\s*(>=|<=|==|>|<)\s*(-?[\d.]+)", expr)
             if mm:
                 con = {"attr": mm.group(1), "op": mm.group(2), "value": float(mm.group(3))}
             else:
+                # Form 2, a list:  site.landCoverClass in (20, 30, 40, 60)  ->  attr, "in", [20, 30, 40, 60]
                 mm = re.fullmatch(r"([\w.]+)\s+in\s+\(([^)]*)\)", expr)
                 if mm:
                     con = {"attr": mm.group(1), "op": "in",
                            "value": sorted(float(v) for v in mm.group(2).split(","))}
         defs[m.group(2)] = {"id": m.group(1), "def": m.group(2), "doc": doc.group(1).strip() if doc else "",
                             "expr": expr, "constraint": con}
+    # Step 3: the traceability links. These take two hops:
+    #   requirement minStripLength : MinStripLength;        usage name -> definition name
+    #   satisfy minStripLength by candidateSite.strip;      usage name -> responsible part
+    # Joining the two gives: definition MinStripLength (REQ-001) is satisfied by candidateSite.strip.
     usages = dict(re.findall(r"requirement (\w+)\s*:\s*(\w+)\s*;", text))   # usage name -> def name
     satisfies = re.findall(r"satisfy (\w+) by ([\w.]+)\s*;", text)
     model = {}
@@ -111,13 +163,27 @@ def parse_model(text):
     return model
 
 
-# ============================================================================ 3. model vs requirement text
+# ============================================================================ PART 3: MODEL VS. REQUIREMENT TEXT
 def numbers_in(text):
+    """Every number in a piece of text: "1,830 m at a 34:1 slope" -> [1830.0, 34.0, 1.0]."""
     return [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", text)]
 
 
 def check_consistency(req, entry):
-    """Problems where the model and the requirement text (or the screen code) disagree."""
+    """
+    Problems where the model disagrees with the requirement text, or with the GIS code.
+    Returns a list of problems (empty = consistent, or nothing to compare).
+
+      Comparison rules (>=, <=, >, <): the model's number must appear somewhere in the text.
+        REQ-003: the model says 1.2, the text only contains 1.0 -> flagged.
+      The land-cover list: compared with the CODE's SUITABLE_LANDCOVER, because the text names land
+        types in words ("water, wetland, forest...") rather than codes.
+      "==" rules aren't compared: REQ-004's text has no "0" in it to compare with.
+
+    It's a simple check with known limits: it asks whether the number appears ANYWHERE in the text,
+    so a wrong value that happens to match another number in the same sentence would slip through,
+    and a text written in different units (feet) would be flagged even if it agreed.
+    """
     con = entry.get("constraint") if entry else None
     if not con:
         return []
@@ -131,8 +197,14 @@ def check_consistency(req, entry):
     return []
 
 
-# ============================================================================ 4. model -> screen settings
-# How each model attribute connects to the GIS screen: which setting it drives and which result field checks it.
+# ============================================================================ PART 4: MODEL -> SCREEN SETTINGS
+# The WIRING between the model's names and the GIS code's names. This hand-written table IS the
+# integration: in a real digital thread, mapping one tool's names onto another's is most of the work.
+# For each model attribute:
+#   "setting"      which run() setting it drives                     (forward: requirement -> analysis)
+#   "field"        which column of the results checks it             (backward: result -> requirement)
+#   ">=" / "<="    for one attribute constrained from both sides, which setting each direction drives
+#   "enforced_by"  something in the code that enforces it, when there's no setting or result to use
 ATTRIBUTE_MAP = {
     "strip.lengthM": {"setting": "strip_length_m", "field": "strip_length_m"},
     "strip.maxPointGradePct": {"setting": "max_slope_pct", "field": None},
@@ -145,13 +217,23 @@ ATTRIBUTE_MAP = {
 
 
 def derive_settings(model):
-    """Screen settings built from the model's constraints, plus which requirement set each one."""
+    """
+    Build the GIS screen's settings from the model's rules. Returns (settings, provenance):
+      settings    e.g. {"strip_length_m": 1830.0, "max_slope_pct": 1.5, ...}  -> passed to w.run()
+      provenance  e.g. {"strip_length_m": "REQ-001", ...}: which requirement set each setting
+    "Provenance" means where something came from. It's what lets the report say "Set by REQ-001".
+
+    Settings the model doesn't mention (min_separation_m, top_n) keep the screen's defaults: they're
+    screening choices, not requirements. The land-cover list is skipped here because it isn't a
+    run() setting; part 3 checks it against the code instead.
+    """
     settings, provenance = {}, {}
     for rid, entry in model.items():
         con = entry["constraint"]
         if not con or con["op"] == "in":
             continue
         info = ATTRIBUTE_MAP.get(con["attr"], {})
+        # Most attributes have one "setting"; the turbine distance picks its setting by direction (>= or <=).
         key = info.get("setting") or info.get(con["op"])
         if key:
             settings[key] = con["value"]
@@ -159,15 +241,30 @@ def derive_settings(model):
     return settings, provenance
 
 
-# ============================================================================ 5. verification
+# ============================================================================ PART 5: VERIFICATION
+# Turns the operator text from the model (">=") into a real comparison: OPS[">="](1830, 1830) -> True.
 OPS = {">=": operator.ge, "<=": operator.le, ">": operator.gt, "<": operator.lt, "==": operator.eq}
 
 
 def verify(model, sites, provenance, req_text=None, inconsistent=()):
-    """For each modeled requirement: PASS / FAIL / enforced by the screen / not verifiable, with detail.
-    Where the model and the text disagree, also reports how many sites would pass under the text's number."""
+    """
+    Check every modeled requirement against the sites the screen found. Each gets a status:
+      PASS / FAIL         the rule was checked against a result column for every site
+      PASS (by design)    no result column to check, but the screen itself enforces the rule
+                          (it never reports a site that breaks it)
+      NO DATA             nothing to check, e.g. the screen found no sites
+      NOT VERIFIED        no way to check it automatically
+    For requirements where the model and text disagree (REQ-003), it also answers the what-if
+    question: how many sites would pass under the TEXT's number instead?
+
+    Worth knowing for an honest discussion: most of these checks confirm the thread's plumbing
+    rather than give independent evidence. The screen already filters by length, turbine distance and
+    blocked approaches, so REQ-001, 005, 006 and 004 pass by construction. Their checks prove the
+    model's numbers really reached the screen. REQ-003 (end-to-end grade) is the one independent
+    check: the screen never filters on it, it's measured afterwards.
+    """
     results = {}
-    enforced = set(provenance.values())
+    enforced = set(provenance.values())          # requirements that set a screen setting
     req_text = req_text or {}
     for rid, entry in model.items():
         con = entry["constraint"]
@@ -177,21 +274,24 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
         info = ATTRIBUTE_MAP.get(con["attr"], {})
         field = info.get("field")
         if field and con["op"] in OPS:
+            # There's a result column: check the rule for every site.
             vals = [s[field] for s in sites if s.get(field) is not None]
             if not vals:
                 results[rid] = ("NO DATA", "no sites (or no values) to check")
                 continue
-            ok = sum(OPS[con["op"]](v, con["value"]) for v in vals)
+            ok = sum(OPS[con["op"]](v, con["value"]) for v in vals)    # how many sites meet it (True counts as 1)
             status = "PASS" if ok == len(vals) else "FAIL"
             detail = f"{ok}/{len(vals)} sites meet {con['attr']} {con['op']} {con['value']:g}"
+            # The what-if for a model/text disagreement: re-check using the text's number.
             text_nums = [n for n in numbers_in(req_text.get(rid, "")) if n != con["value"]]
             if rid in inconsistent and text_nums:
                 alt = min(text_nums, key=lambda n: abs(n - con["value"]))   # the text's version of this threshold
                 ok_alt = sum(OPS[con["op"]](v, alt) for v in vals)
-                alt_s = f"{alt:.1f}" if alt == int(alt) and alt < 10 else f"{alt:g}"
+                alt_s = f"{alt:.1f}" if alt == int(alt) and alt < 10 else f"{alt:g}"   # show "1.0", not "1"
                 detail += f"; under the text's {alt_s} instead, {ok_alt}/{len(vals)} would pass"
             results[rid] = (status, detail)
         elif rid in enforced or info.get("enforced_by"):
+            # No result column, but the screen enforces the rule, so every reported site meets it.
             how = info.get("enforced_by") or f"screen setting derived from {rid}"
             results[rid] = ("PASS (by design)", f"enforced by {how}; every reported site satisfies it")
         else:
@@ -199,9 +299,14 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
     return results
 
 
-# ============================================================================ 6. test cases
+# ============================================================================ PART 6: TEST CASES
 def template_tests(model):
-    """One automated test per modeled requirement, generated directly from its constraint."""
+    """
+    One automated test per modeled requirement, written by code straight from its rule.
+    No LLM: the same model always gives the same tests. Example for REQ-001:
+      procedure: "Run the screen with model-derived settings; read 'strip_length_m' for every reported site."
+      pass:      "Every site has strip_length_m >= 1830."
+    """
     tests = []
     for rid, entry in sorted(model.items()):
         con = entry["constraint"]
@@ -222,6 +327,8 @@ def template_tests(model):
     return tests
 
 
+# The LLM's instructions for drafting tests. Asking for "notes" on vague requirements makes it say
+# what's unclear instead of inventing details; the exact JSON shape makes the reply checkable.
 TEST_PROMPT = """You are a test engineer. Draft verification test cases for these airstrip-siting requirements.
 For each requirement, write one test. If the requirement is vague, write the test you would need and say in
 "notes" what must be clarified first. Use only the requirement IDs given. Put each requirement's numeric
@@ -236,12 +343,29 @@ Requirements:
 
 
 def llm_tests(reqs, model, chat):
-    """LLM-drafted tests, checked by the harness. Returns (accepted, rejected)."""
+    """
+    The LLM drafts tests; the harness checks every one. Returns (accepted, rejected).
+
+    What the LLM sees: one line per requirement, built here, with the words AND the model's rule
+    side by side, e.g.
+      - REQ-003 (Maximum end-to-end grade): ...shall not exceed 1.0% ...  [model constraint: ... <= 1.2]
+    It never sees the files themselves.
+
+    A drafted test is REJECTED if it:
+      - is missing a test_id, requirement_id, procedure or pass_criteria
+      - cites a requirement that doesn't exist (e.g. an invented REQ-999)
+      - leaves its requirement's threshold out of the pass criteria
+        (e.g. "N/A - pending clarification" for REQ-010, whose text says 95%)
+    Accepted tests are labeled "needs engineer review": passing these checks doesn't make a test correct.
+    The threshold check is loose, too: any number from the requirement counts, and a requirement
+    with no numbers at all (REQ-008, REQ-009) accepts any criteria.
+    """
     lines = []
     for r in reqs:
         con = model.get(r["id"], {}).get("expr")
         lines.append(f'- {r["id"]} ({r["name"]}): {r["text"]}' + (f"  [model constraint: {con}]" if con else ""))
     reply = chat([{"role": "user", "content": TEST_PROMPT + "\n".join(lines)}], temperature=0.2)
+    # Pull the JSON out of the reply (from the first "{" to the last "}"); a broken reply means no drafts.
     m = re.search(r"\{.*\}", reply, re.S)
     try:
         drafted = json.loads(m.group())["tests"] if m else []
@@ -260,6 +384,8 @@ def llm_tests(reqs, model, chat):
         elif rid not in valid_ids:
             rejected.append({**t, "reason": f"cites unknown requirement {rid}"})
         else:
+            # The threshold check: the pass criteria must contain at least one of the numbers this
+            # requirement is about (from its text, plus the model's value).
             needed = numbers_in(text_by_id[rid])
             con = model.get(rid, {}).get("constraint")
             if con and con["op"] in (">=", "<=", ">", "<", "=="):   # "==" so e.g. "penetrations == 0" counts
@@ -272,6 +398,8 @@ def llm_tests(reqs, model, chat):
     return accepted, rejected
 
 
+# The LLM's instructions for rewrites. "[TBD: ...]" stops it from inventing numbers: deciding the
+# actual value (how close to a road, what bearing strength) is an engineering decision, not the LLM's.
 QUALITY_PROMPT = """You review engineering requirements. For each requirement below, which has wording problems,
 suggest one rewritten version that is singular, uses "shall", and is measurable. Where a number is needed but
 unknown, write [TBD: what must be decided] instead of inventing one. Reply with ONLY JSON:
@@ -282,6 +410,13 @@ Requirements and the problems found:
 
 
 def llm_rewrites(reqs, quality, chat):
+    """
+    Ask the LLM to suggest rewrites for the requirements that part 1 flagged, sending each one's text
+    and its problems. Keeps only suggestions for a flagged ID that actually contain text.
+    The suggestions are only SHOWN in the report. Nothing changes the requirements: an engineer decides.
+    That matters, because the harness can't judge meaning: in one run the REQ-008 rewrite kept the
+    roads part and silently dropped the drainage part.
+    """
     flagged = [r for r in reqs if quality[r["id"]]]
     if not flagged:
         return []
@@ -296,8 +431,20 @@ def llm_rewrites(reqs, quality, chat):
     return [s for s in sugg if isinstance(s, dict) and s.get("id") in ids and s.get("suggested_text")]
 
 
-# ============================================================================ 7. traceability + report
+# ============================================================================ PART 7: TRACEABILITY MATRIX AND REPORT
 def build_trace(reqs, model, quality, consistency, provenance, verification, tests):
+    """
+    The traceability matrix: one row per requirement, following its thread end to end:
+      requirement -> model element -> satisfied by -> rule -> setting it drives -> verification -> tests
+    and one overall status, built from these flags:
+      INCONSISTENT       the model and the text disagree (part 3)
+      FAILING            at least one site breaks the rule (part 5)
+      NEEDS REWRITE      the wording has problems (part 1)
+      GAP: not in model  there's no model element for it at all
+      GAP: not verified  it's modeled, but nothing checked it
+      OK                 none of the above
+    """
+    # Flip provenance around: setting -> requirement becomes requirement -> its settings.
     settings_by_req = {}
     for key, rid in provenance.items():
         settings_by_req.setdefault(rid, []).append(key)
@@ -325,7 +472,7 @@ def build_trace(reqs, model, quality, consistency, provenance, verification, tes
             "constraint": entry["expr"] if entry and entry["expr"] else "",
             "drives_setting": ", ".join(settings_by_req.get(rid, [])),
             "verification": status_v,
-            "tests": sum(t["requirement_id"] == rid for t in tests),
+            "tests": sum(t["requirement_id"] == rid for t in tests),    # template tests + accepted LLM drafts
             "status": overall,
         })
     return rows
@@ -333,6 +480,12 @@ def build_trace(reqs, model, quality, consistency, provenance, verification, tes
 
 def write_report(path, reqs, quality, rewrites, consistency, settings, provenance, stats, verification,
                  tests, rejected, rows):
+    """
+    Write thread_report.md. Its sections follow the parts of this file:
+    summary, 1 quality (+ LLM rewrites), 2 model vs. text, 3 settings from the model, 4 verification,
+    5 test cases, 6 traceability matrix, 7 what needs attention (a to-do item for every non-OK row).
+    It only formats results that were already computed; nothing new is calculated here.
+    """
     L = ["# WindRunner airstrip siting: digital thread report", "",
          "_Illustrative requirements and model written for this demo; not Radia data._", ""]
     n_ok = sum(row["status"] == "OK" for row in rows)
@@ -391,30 +544,37 @@ def write_report(path, reqs, quality, rewrites, consistency, settings, provenanc
         f.write("\n".join(L) + "\n")
 
 
-# ============================================================================ main
+# ============================================================================ MAIN: THE THREAD, IN ORDER
 def main():
+    """Run the whole thread: read, check, derive settings, run the screen, verify, test, trace, report."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-llm", action="store_true", help="skip the LLM steps (rules only)")
     args = ap.parse_args()
 
+    # Read both sources: the requirement words and the model's rules.
     with open(REQ_FILE) as f:
         reqs = json.load(f)["requirements"]
     with open(MODEL_FILE) as f:
         model = parse_model(f.read())
     print(f"Loaded {len(reqs)} requirements and {len(model)} modeled requirements")
 
+    # Parts 1 and 3: check the wording, and check the model against the words.
     quality = {r["id"]: check_quality(r) for r in reqs}
     consistency = {r["id"]: check_consistency(r, model.get(r["id"])) for r in reqs}
 
+    # Part 4, the thread itself: the model's numbers become the screen's settings, and the screen runs.
     settings, provenance = derive_settings(model)
     print("Screen settings from the model:", settings)
     prep = w.prepare()
     sites, stats, fits = w.run(prep, settings)
     w.save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"],
                    png="thread_sites.png", csv="thread_sites.csv")
+    # Part 5: check every modeled requirement against what the screen found.
     verification = verify(model, sites, provenance, req_text={r["id"]: r["text"] for r in reqs},
                           inconsistent={rid for rid, p in consistency.items() if p})
 
+    # Part 6: the automatic tests, then (optionally) the LLM's drafts and rewrites.
+    # Everything above is already computed, so the LLM can't change any result, only add drafts.
     tests, rejected, rewrites = template_tests(model), [], []
     use_llm = False
     if not args.no_llm:
@@ -428,6 +588,7 @@ def main():
     else:
         print("Skipping LLM steps (use NVIDIA_API_KEY and drop --no-llm to enable them)")
 
+    # Part 7: the traceability matrix, the test file, and the report.
     rows = build_trace(reqs, model, quality, consistency, provenance, verification, tests)
     with open("test_cases.json", "w") as f:
         json.dump({"tests": tests, "rejected": rejected}, f, indent=2)

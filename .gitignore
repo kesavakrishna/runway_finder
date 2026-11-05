@@ -29,3 +29,7 @@ layers_cache.npz
 /test_cases.json
 /thread_sites.csv
 /thread_sites.png
+/surrogate_runs.csv
+/surrogate_report.md
+/surrogate_trends.png
+/project_report.md

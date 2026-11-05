@@ -1,8 +1,9 @@
 # WindRunner airstrip screen
 
 A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could fit near a wind farm,
-plus an LLM layer that explains the results, an agent that tunes the screen toward a goal, and a small
-digital thread that connects requirements and a system model to the screen.
+plus an LLM layer that explains the results, an agent that tunes the screen toward a goal, a small
+digital thread that connects requirements and a system model to the screen, and a machine-learning
+surrogate model trained on the screen's own runs.
 
 The requirements and system model are illustrative, written for this demo. They are not Radia data.
 
@@ -21,17 +22,35 @@ runways, numbered by flatness (#1 is flattest); black dots are wind turbines; li
 | `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 10 siting requirements, a few written badly on purpose. |
 | `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and three requirements aren't modeled yet. |
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
+| `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `llm.py` | Small helper for NVIDIA NIM (OpenAI-compatible API). |
+| `run_all.py` | Runs every step below in order with one command, then prints a summary of what worked. |
+| `build_report.py` | Gathers the latest output of every step into one file, `project_report.md`, with an at-a-glance summary at the top. Runs automatically as the last step of `run_all.py`. |
 
 ## Setup
 
 ```
-pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matplotlib pyproj requests pandas openai python-dotenv
+pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matplotlib pyproj requests pandas openai python-dotenv scikit-learn
 ```
 
 - Turbines: download the CSV zip from https://energy.usgs.gov/uswtdb/data/, unzip it, and put the `.csv` in this folder.
 - LLM: get a free key at https://build.nvidia.com and put it in a `.env` file in this folder:
   `NVIDIA_API_KEY=nvapi-...` (or set it in your terminal, which takes priority over `.env`).
+
+## Run everything with one command
+
+```
+python run_all.py              # every step below, in order, then a summary table
+python run_all.py --no-llm     # offline and fast: skips the LLM steps, digital thread runs rules-only
+```
+
+Everything ends up in one file, **`project_report.md`**: an at-a-glance table, then each step's results in
+order. To rebuild it from whatever outputs exist, without rerunning anything: `python build_report.py`.
+
+Also: `--skip-ml` (skip the surrogate model, whose first run is the slowest step), `--tests` (run the
+tests at the end), `--dry-run` (show the plan only). Each step runs as its own program, so one failing
+doesn't stop the rest, and an LLM step that gets stuck on a network problem is stopped after 10-20 minutes.
+Without an API key, the LLM steps are skipped automatically.
 
 ## Run, in order
 
@@ -43,6 +62,8 @@ pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matp
    Custom goal: `python agent_tuner.py --rounds 8 --goal "Find at least 8 sites within 5 km of a turbine."`
 5. `python digital_thread.py` (or `--no-llm` for rules only) writes `thread_report.md`, `traceability.csv`,
    `test_cases.json`, `thread_sites.png`, `thread_sites.csv`.
+6. `python surrogate_model.py` runs the screen ~150 times (about 10 minutes, saved to `surrogate_runs.csv` so
+   it only happens once), then writes `surrogate_report.md` and `surrogate_trends.png`. No LLM involved.
 
 ## Example outputs
 
@@ -55,6 +76,9 @@ Fixed copies from one run with default settings, in `examples/`. LLM output vari
 - [`agent_summary.md`](examples/agent_summary.md): every trial the agent ran, its reasoning, and its pick.
 - [`thread_report.md`](examples/thread_report.md): the digital thread report: requirement quality, model-vs-text
   checks, verification, test cases, and the traceability matrix.
+- [`surrogate_report.md`](examples/surrogate_report.md): the surrogate model: how well it predicts runs it never
+  saw, which settings matter most, the trend of each setting, and a strip-length trade study checked against
+  the real screen.
 
 ## Tests
 
@@ -62,8 +86,8 @@ Fixed copies from one run with default settings, in `examples/`. LLM output vari
 python -m unittest discover tests -v
 ```
 
-Offline tests with a fake LLM, so no key or network is needed. A few tests are skipped unless the data files,
-the download cache, or a `.env` key are present.
+Offline tests with a fake LLM, and made-up data with known answers for the surrogate model, so no key or
+network is needed. A few tests are skipped unless the data files, the download cache, or a `.env` key are present.
 
 ## What the digital thread does
 
@@ -97,3 +121,5 @@ The code computes every number. The LLM only decides what to try next, drafts te
 explains the trade-offs, and the harness checks its work: settings are clamped to safe ranges, repeated or
 malformed proposals are rejected, report numbers are verified against the data, and drafted tests that cite
 unknown requirements or leave out a threshold are rejected. LLM rewrites are suggestions for an engineer to approve.
+The surrogate model follows the same rule: it only predicts, it's scored on runs it never saw, and its
+trade-study answers are checked against the real screen.

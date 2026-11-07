@@ -16,11 +16,11 @@ WHAT IS A HARNESS?
     1. builds what the model sees        SYSTEM, the goal, summarize_trial()
     2. calls the model                   chat()
     3. reads its reply                   parse_json()
-    4. checks and corrects it            clamp_settings(), the repeat check
+    4. checks and corrects it            clamp_settings() within requirement_limits(), the repeat check
     5. does the actual work              w.run(): the real analysis, the agent's one "tool"
     6. feeds the results back            the trial history in the next message
     7. decides when to stop              the rounds limit, the final-pick check and fallback
-    8. keeps a record                    agent_trace.json
+    8. keeps a record                    agent_trace.json, and the requirements check of the pick
   The model's whole contribution is short JSON replies; everything else in this file is harness.
   "Agent" usually means the model and its harness together: the model brings the judgement, and the
   harness makes the system safe and reliable even though the model isn't.
@@ -36,10 +36,21 @@ HOW IT WORKS (one "trial" per round)
 
 THE GUARDRAILS (the code around the model, called the "harness", never trusts its reply blindly)
   - Format:   the reply must contain valid JSON in the required shape, or the round is skipped.
-  - Ranges:   each setting is forced into its allowed range (BOUNDS); unknown settings are ignored.
+  - Ranges:   each setting is forced into its allowed range; unknown settings are ignored. The ranges
+              come from the REQUIREMENTS in the system model (requirement_limits()), so the agent can
+              never choose a setting looser than a requirement allows.
   - Repeats:  settings identical to an earlier trial are rejected.
   - The pick: the final choice must be a real trial number, or the code falls back to the most sites.
+  - The check: the digital thread checks the picked trial against every modeled requirement, and
+              the result goes in agent_summary.md.
   - The log:  every trial is saved to agent_trace.json so a person can check what the agent did.
+
+WHY THE RANGES COME FROM THE MODEL
+  They used to be typed in by hand here, and the turbine clearance allowed 500 m when REQ-005 requires
+  1,000 m. The agent used that room: it picked a trial where 4 of its 6 sites were 516-845 m from a
+  turbine. The guardrails were obeyed; they were just wrong. It's the same drift the digital thread
+  catches between the model and the requirement text, so the fix is the same: read the numbers from
+  the model instead of copying them.
 
 WHAT THE MODEL SEES: only short text summaries (settings, site count, slopes, turbine distances).
 It never sees the maps or the data.
@@ -53,6 +64,7 @@ import argparse
 import json
 import re
 
+import digital_thread as dt
 import llm
 import windrunner_strip_finder as w
 
@@ -62,8 +74,10 @@ DEFAULT_GOAL = ("Find at least 6 distinct candidate sites. Every site should hav
                 "1.0% and an end-to-end grade under 1.0%. Prefer sites closer to the turbines. "
                 "Never accept a slope limit above 2.0%.")
 
-# Guardrails: the agent can only move settings inside these ranges, whatever it asks for.
-# Only these 4 settings can be changed; top_n and strip_length_m are not the agent's to touch.
+# The widest range worth trying for each setting: the screen's own sensible limits. Only these 4
+# settings can be changed; top_n and strip_length_m are not the agent's to touch.
+# The agent doesn't get all of this: requirement_limits() narrows it to what the requirements allow.
+# (surrogate_model.py samples the full range, since its job is to map the whole space, not pick a design.)
 BOUNDS = {
     "max_slope_pct": (0.8, 2.0),
     "min_separation_m": (2000, 10000),
@@ -71,17 +85,23 @@ BOUNDS = {
     "min_turbine_clearance_m": (500, 3000),
 }
 
+# What each setting does, in the words the model sees.
+SETTING_HELP = {
+    "max_slope_pct": "per-pixel slope limit. Higher finds more sites but rougher ground.",
+    "min_separation_m": "minimum distance between reported sites. Lower allows more, closer sites.",
+    "max_dist_to_turbine_m": "how far from the wind farm a site may be.",
+    "min_turbine_clearance_m": "how close to a turbine a site may be.",
+}
+
 # The system message: the model's role, what each setting does, how to experiment, and the exact
 # reply format. Showing an example of the JSON makes it much more likely to reply in that shape.
+# {ranges} is filled in by system_prompt() with the actual limits from the requirements.
 SYSTEM = """You are tuning a GIS screening tool that finds places for a 1,830 m airstrip near wind farms.
 You choose settings; the harness runs the real analysis and reports the results. You never compute
 results yourself.
 
 Settings you can change, with their allowed ranges:
-- max_slope_pct (0.8 to 2.0): per-pixel slope limit. Higher finds more sites but rougher ground.
-- min_separation_m (2000 to 10000): minimum distance between reported sites. Lower allows more, closer sites.
-- max_dist_to_turbine_m (3000 to 20000): how far from the wind farm a site may be.
-- min_turbine_clearance_m (500 to 3000): how close to a turbine a site may be.
+{ranges}
 
 Change one or two settings per trial so you can tell what caused each effect.
 Reply with ONLY a JSON object, no other text, in this exact shape:
@@ -91,6 +111,46 @@ Reply with ONLY a JSON object, no other text, in this exact shape:
 
 
 # ============================================================================= GUARDRAILS
+def requirement_limits(bounds=BOUNDS, model=None):
+    """
+    The agent's actual allowed ranges: BOUNDS, narrowed by the requirements in the system model.
+    Returns (limits, sources), e.g.
+      limits   {"max_slope_pct": (0.8, 1.5), "min_turbine_clearance_m": (1000, 3000), ...}
+      sources  {"max_slope_pct": "REQ-002 (strip.maxPointGradePct <= 1.5)", ...}
+    It uses the same wiring the digital thread uses to set up the screen (dt.derive_settings), so
+    change a requirement in the .sysml file and the agent's limits change with it.
+      a "<=" requirement is a maximum: it lowers the top of the range   (slope limit at most 1.5%)
+      a ">=" requirement is a minimum: it raises the bottom of the range (clearance at least 1,000 m)
+    A setting no requirement mentions (min_separation_m) keeps its BOUNDS range. If a requirement
+    falls outside BOUNDS entirely, the requirement wins.
+    """
+    model = model if model is not None else dt.load_model()
+    req_values, provenance = dt.derive_settings(model)   # e.g. {"min_turbine_clearance_m": 1000}, {...: "REQ-005"}
+    limits, sources = dict(bounds), {}
+    for key, (lo, hi) in bounds.items():
+        rid = provenance.get(key)
+        if rid is None:
+            continue
+        con, v = model[rid]["constraint"], req_values[key]
+        if con["op"] in ("<=", "<"):
+            hi = min(hi, v)
+            lo = min(lo, hi)
+        else:
+            lo = max(lo, v)
+            hi = max(hi, lo)
+        limits[key] = (lo, hi)
+        sources[key] = f"{rid} ({con['attr']} {con['op']} {v:g})"
+    return limits, sources
+
+
+def system_prompt(limits, sources):
+    """The system message with each setting's real range, and the requirement behind it, filled in."""
+    ranges = "\n".join(
+        f"- {k} ({lo:g} to {hi:g}): {SETTING_HELP[k]}" + (f" Limit set by requirement {sources[k]}." if k in sources else "")
+        for k, (lo, hi) in limits.items())
+    return SYSTEM.replace("{ranges}", ranges)
+
+
 def parse_json(text):
     """
     Pull the {...} block out of a reply and parse it. Returns None if it isn't valid JSON.
@@ -106,17 +166,18 @@ def parse_json(text):
         return None
 
 
-def clamp_settings(proposed, current):
+def clamp_settings(proposed, current, limits=BOUNDS):
     """
-    Turn the model's proposed settings into safe ones. For each setting in BOUNDS:
+    Turn the model's proposed settings into safe ones. For each setting in `limits` (the
+    requirement limits when called from tune()):
       - not proposed       -> keep the current value (from the previous trial)
       - not a number       -> ignore it and keep the current value
-      - outside its range  -> move it to the nearest allowed value (e.g. 5.0% slope becomes 2.0%)
-    Anything not in BOUNDS (like "top_n": 100) is simply never read.
+      - outside its range  -> move it to the nearest allowed value (e.g. 5.0% slope becomes 1.5%)
+    Anything not in `limits` (like "top_n": 100) is simply never read.
     Returns (safe settings, notes describing every correction, printed for the person watching).
     """
     out, notes = dict(current), []
-    for k, (lo, hi) in BOUNDS.items():
+    for k, (lo, hi) in limits.items():
         if k not in proposed:
             continue
         try:
@@ -125,7 +186,7 @@ def clamp_settings(proposed, current):
             notes.append(f"{k}: ignored non-numeric value {proposed[k]!r}")
             continue
         if not lo <= v <= hi:
-            notes.append(f"{k}: {v} is outside {lo}-{hi}, clamped")
+            notes.append(f"{k}: {v:g} is outside {lo:g}-{hi:g}, clamped")
             v = min(max(v, lo), hi)     # below the range -> lo, above it -> hi
         out[k] = v
     return out, notes
@@ -148,15 +209,20 @@ def summarize_trial(i, stats, sites):
 
 
 # ============================================================================= THE AGENT LOOP
-def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat):
+def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat, limits=None, sources=None):
     """
     Run the agent: a baseline trial, then `rounds` rounds of propose -> check -> run, then a final pick.
     prep is the loaded data from windrunner_strip_finder.prepare(), loaded once and reused by every trial.
 
     `chat` is passed in rather than called directly, so the tests can hand in a fake model that
     needs no network or API key.
+    `limits` / `sources` are the allowed ranges and the requirements behind them; by default they
+    come from the system model (requirement_limits()).
     Returns (list of every trial, the final pick as {"best_trial": ..., "why": ...}).
     """
+    if limits is None:
+        limits, sources = requirement_limits()
+    sources = sources or {}
     trials = []
 
     def do_trial(settings, reasoning):
@@ -166,10 +232,13 @@ def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat):
                        "stats": stats, "sites": sites})
         print(summarize_trial(len(trials) - 1, stats, sites))
 
-    do_trial({}, "baseline: default settings")
+    # The baseline uses the screen's defaults, moved inside the limits if a requirement has changed.
+    defaults = {k: w.DEFAULT_SETTINGS[k] for k in limits}
+    baseline, moved = clamp_settings(defaults, defaults, limits)
+    do_trial(baseline, "baseline: default settings" + (" (moved inside the requirement limits)" if moved else ""))
     # The conversation so far. The model has no memory between calls, so the whole list is sent
     # every round; it grows by a question and an answer each time.
-    messages = [{"role": "system", "content": SYSTEM}]
+    messages = [{"role": "system", "content": system_prompt(limits, sources)}]
     for _ in range(rounds):
         # 1. Show the model the goal and every trial so far, and ask for the next settings.
         history = "\n".join(summarize_trial(t["trial"], t["stats"], t["sites"]) for t in trials)
@@ -183,9 +252,9 @@ def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat):
             messages.append({"role": "user", "content": "That was not valid JSON in the required shape. Try again."})
             print("Agent reply was not valid JSON; asking again next round.")
             continue
-        # 3. Guardrail: force the proposed settings into their allowed ranges.
+        # 3. Guardrail: force the proposed settings into the ranges the requirements allow.
         current = {k: trials[-1]["settings"][k] for k in BOUNDS}
-        settings, notes = clamp_settings(data["settings"], current)
+        settings, notes = clamp_settings(data["settings"], current, limits)
         if notes:
             print("Guardrails:", "; ".join(notes))
         # 4. Guardrail: reject a repeat of any earlier trial (it would waste a round on known results).
@@ -221,24 +290,46 @@ def main():
     args = ap.parse_args()
 
     prep = w.prepare()                   # the slow part, once; every trial reuses it
-    trials, final = tune(prep, args.goal, args.rounds)
+    model = dt.load_model()              # the system model: source of the limits and of the final check
+    limits, sources = requirement_limits(model=model)
+    print("Allowed ranges:", ", ".join(f"{k} {lo:g}-{hi:g}" + (f" ({sources[k].split()[0]})" if k in sources else "")
+                                       for k, (lo, hi) in limits.items()))
+    trials, final = tune(prep, args.goal, args.rounds, limits=limits, sources=sources)
     best = trials[final["best_trial"]]
+    # The harness's last check: does the picked trial meet every modeled requirement? The digital
+    # thread does the checking, so the agent is held to exactly the rules the thread verifies.
+    check = dt.check_run(model, best["settings"], best["sites"])
 
-    # The full audit log: the goal, the model, every trial's settings, reasoning, stats and sites.
-    # default=float converts numpy numbers, which json can't write on its own.
+    # The full audit log: the goal, the model, the limits, every trial's settings, reasoning, stats
+    # and sites, and the requirements check. default=float converts numpy numbers, which json can't
+    # write on its own.
     with open("agent_trace.json", "w") as f:
-        json.dump({"goal": args.goal, "model": llm.DEFAULT_MODEL, "final": final, "trials": trials},
-                  f, indent=2, default=float)
-    # A readable summary: one table row per trial, then the agent's pick and its reason.
+        json.dump({"goal": args.goal, "model": llm.DEFAULT_MODEL, "limits": limits, "limit_sources": sources,
+                   "final": final,
+                   "requirements_check": {rid: {"status": s, "detail": d} for rid, (s, d) in check.items()},
+                   "trials": trials}, f, indent=2, default=float)
+    # A readable summary: the allowed ranges, one table row per trial, the agent's pick and its
+    # reason, then the requirements check of the pick.
     lines = [f"# Agent tuning summary\n\n**Goal:** {args.goal}\n\n**Model:** {llm.DEFAULT_MODEL}\n",
-             "| Trial | Slope limit % | Separation m | Max dist m | Clearance m | Sites | Worst slope % | Agent's reasoning |",
-             "|---|---|---|---|---|---|---|---|"]
+             f"**Allowed ranges** (narrowed by the requirements in `{dt.MODEL_FILE}`):\n",
+             "| Setting | Allowed range | Set by |", "|---|---|---|"]
+    lines += [f"| {k} | {lo:g} to {hi:g} | {sources.get(k, 'no requirement; screen limit')} |"
+              for k, (lo, hi) in limits.items()]
+    lines += ["",
+              "| Trial | Slope limit % | Separation m | Max dist m | Clearance m | Sites | Worst slope % | Agent's reasoning |",
+              "|---|---|---|---|---|---|---|---|"]
     for t in trials:
         s, st = t["settings"], t["stats"]
         lines.append(f'| {t["trial"]} | {s["max_slope_pct"]} | {s["min_separation_m"]:.0f} | '
                      f'{s["max_dist_to_turbine_m"]:.0f} | {s["min_turbine_clearance_m"]:.0f} | {st["n_sites"]} | '
                      f'{st.get("worst_mean_slope_pct", "-")} | {t["reasoning"]} |')
     lines.append(f'\n**Agent\'s pick:** trial {final["best_trial"]}. {final.get("why", "")}\n')
+    failed = [rid for rid, (status, _) in check.items() if status == "FAIL"]
+    lines += [f"**Requirements check of the pick** (by the digital thread, against `{dt.MODEL_FILE}`): "
+              + (f"**fails {', '.join(failed)}.**" if failed else "no modeled requirement fails.") + "\n",
+              "| Requirement | Rule | Result | Detail |", "|---|---|---|---|"]
+    lines += [f"| {rid} | `{model[rid]['expr']}` | {status} | {detail} |" for rid, (status, detail) in check.items()]
+    lines.append("")
     with open("agent_summary.md", "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 

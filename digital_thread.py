@@ -26,6 +26,8 @@ WHAT IT DOES (the PART numbers match the section headers below)
      distances), and record which requirement set each one. Change a number in the model, rerun,
      and the screen follows.
   5. Verification: check every modeled requirement against every site the screen found.
+     check_run() does the same for any other run, e.g. the agent's pick in agent_tuner.py, which
+     also takes its allowed setting ranges from this model.
   6. Test cases: one automatic test per modeled requirement, plus optional LLM-drafted tests that
      the harness checks (they must cite a real requirement and include its threshold).
   7. Traceability matrix and report: requirement -> model element -> setting -> result -> tests,
@@ -163,6 +165,15 @@ def parse_model(text):
     return model
 
 
+def load_model(path=MODEL_FILE):
+    """
+    Read and parse the system model file. A relative path is taken from this project's folder, so
+    other scripts (agent_tuner.py, build_report.py) get the same model wherever they're run from.
+    """
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), path), encoding="utf-8") as f:
+        return parse_model(f.read())
+
+
 # ============================================================================ PART 3: MODEL VS. REQUIREMENT TEXT
 def numbers_in(text):
     """Every number in a piece of text: "1,830 m at a 34:1 slope" -> [1830.0, 34.0, 1.0]."""
@@ -296,6 +307,28 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
             results[rid] = ("PASS (by design)", f"enforced by {how}; every reported site satisfies it")
         else:
             results[rid] = ("NOT VERIFIED", f"no automated check for {con['attr']}")
+    return results
+
+
+def check_run(model, settings, sites):
+    """
+    Check ANY run of the screen against the model's requirements, e.g. the trial the agent picked.
+    verify() above is for the thread's own run, whose settings CAME FROM the model, so it can give
+    REQ-002 "PASS (by design)". A run whose settings came from somewhere else (the agent) gets no such
+    credit. Each requirement is checked against the sites' results where there's a column for it,
+    and against the run's own settings where there isn't (REQ-002's slope limit has no column).
+    Returns {requirement id: (status, detail)}, like verify().
+    """
+    results = verify(model, sites, provenance={})       # nothing assumed: check the sites themselves
+    _, provenance = derive_settings(model)              # which screen setting each requirement controls
+    for key, rid in provenance.items():
+        if results[rid][0] != "NOT VERIFIED" or key not in settings:
+            continue                                     # already checked against the sites
+        con = model[rid]["constraint"]
+        ok = OPS[con["op"]](settings[key], con["value"])
+        results[rid] = ("PASS (by design)" if ok else "FAIL",
+                        f"the run's {key} was {settings[key]:g}, "
+                        f"{'within' if ok else 'looser than'} {con['attr']} {con['op']} {con['value']:g}")
     return results
 
 
@@ -554,8 +587,7 @@ def main():
     # Read both sources: the requirement words and the model's rules.
     with open(REQ_FILE) as f:
         reqs = json.load(f)["requirements"]
-    with open(MODEL_FILE) as f:
-        model = parse_model(f.read())
+    model = load_model()
     print(f"Loaded {len(reqs)} requirements and {len(model)} modeled requirements")
 
     # Parts 1 and 3: check the wording, and check the model against the words.

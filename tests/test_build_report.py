@@ -3,6 +3,7 @@ Tests for build_report.py: nesting other reports' headings, and coping with miss
 Run from the project folder:
     python -m unittest discover tests -v
 """
+import json
 import os
 import shutil
 import sys
@@ -45,6 +46,18 @@ class InAnEmptyFolder(unittest.TestCase):
     def test_an_unreadable_file_doesnt_sink_the_report(self):
         self.write("run_settings.json", "{ this is not json")
         self.assertIn("couldn't summarize", br.glance(br.gis_headline, ["run_settings.json"]))
+
+    def test_agent_headline_checks_the_pick_against_the_requirements(self):
+        shutil.copy(os.path.join(ROOT, "windrunner_ground_ops.sysml"), self.dir)
+        ok, close = (dict(strip_length_m=1830, end_to_end_grade_pct=0.5, part77_penetrations=0, nearest_turbine_m=m)
+                     for m in (2970, 516))
+        trial = {"settings": {"max_slope_pct": 1.5, "min_separation_m": 3000, "max_dist_to_turbine_m": 3000,
+                              "min_turbine_clearance_m": 500},
+                 "stats": {"n_sites": 2}, "sites": [ok, close]}
+        self.write("agent_trace.json", json.dumps({"final": {"best_trial": 0}, "trials": [trial]}))
+        headline = br.glance(br.agent_headline, ["agent_trace.json"])
+        self.assertIn("picked trial 0 (2 sites)", headline)
+        self.assertIn("the pick fails REQ-005", headline)
 
 
 if __name__ == "__main__":

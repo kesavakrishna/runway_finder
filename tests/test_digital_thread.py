@@ -142,6 +142,31 @@ class Verification(unittest.TestCase):
         self.assertEqual(status["REQ-010"], "GAP: not in model")
 
 
+class CheckAnyRun(unittest.TestCase):
+    """check_run(): checking a run whose settings did NOT come from the model, such as the agent's pick."""
+
+    def setUp(self):
+        self.model = dt.parse_model(MODEL_TEXT)
+
+    def test_the_agents_old_pick_fails_req_005(self):
+        # The pick that exposed the problem: a 500 m clearance setting, so a site only 516 m from a turbine.
+        settings = {"max_slope_pct": 1.5, "min_separation_m": 3000, "max_dist_to_turbine_m": 3000,
+                    "min_turbine_clearance_m": 500}
+        r = dt.check_run(self.model, settings, [site(turbine_m=2970), site(turbine_m=516)])
+        self.assertEqual(r["REQ-005"], ("FAIL", "1/2 sites meet site.distanceToNearestTurbineM >= 1000"))
+        self.assertEqual(r["REQ-002"][0], "PASS (by design)")    # its slope limit was within REQ-002
+
+    def test_a_slope_setting_looser_than_req_002_fails(self):
+        # No result column holds the per-pixel slope, so REQ-002 is checked against the run's setting.
+        r = dt.check_run(self.model, {"max_slope_pct": 2.0}, [site()])
+        self.assertEqual(r["REQ-002"],
+                         ("FAIL", "the run's max_slope_pct was 2, looser than strip.maxPointGradePct <= 1.5"))
+
+    def test_a_run_inside_the_requirements_has_no_failures(self):
+        r = dt.check_run(self.model, dict(dt.w.DEFAULT_SETTINGS), [site(), site(turbine_m=8000)])
+        self.assertNotIn("FAIL", [status for status, _ in r.values()])
+
+
 class TestCases(unittest.TestCase):
     """Part 6: the automatic tests, and the harness that checks LLM-drafted tests."""
 

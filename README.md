@@ -18,7 +18,7 @@ runways, numbered by flatness (#1 is flattest); black dots are wind turbines; li
 |---|---|
 | `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check, top distinct sites. |
 | `site_report.py` | The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
-| `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep settings in range; every trial is logged. |
+| `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep every setting within what the requirements allow (read from the system model), every trial is logged, and the digital thread checks the final pick against every requirement. |
 | `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 10 siting requirements, a few written badly on purpose. |
 | `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and three requirements aren't modeled yet. |
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
@@ -69,11 +69,15 @@ Without an API key, the LLM steps are skipped automatically.
 
 Fixed copies from one run with default settings, in `examples/`. LLM output varies from run to run.
 
+- [`project_report.md`](examples/project_report.md): **start here.** Everything below in one file, with an
+  at-a-glance table, all three maps and charts, and the caveats.
 - [`site_report.md`](examples/site_report.md): the LLM-written site report. The number check passed, but two
-  comparisons are wrong: Rank 3 is called "the steepest slope" (Rank 4 is, at 0.707%) and its 2,881 m
-  turbine "second-closest" (it is the closest). The check confirms every number exists in the data, not that
-  each sentence uses it correctly, so an engineer still reviews the text.
-- [`agent_summary.md`](examples/agent_summary.md): every trial the agent ran, its reasoning, and its pick.
+  sentences are wrong: it calls the 5,000 m spacing **between sites** a "minimum turbine separation threshold"
+  met only by Site 2, and it calls Site 3's 2,881 m turbine "second-closest" (it's the closest). The check
+  confirms every number exists in the data, not that each sentence uses it correctly, so an engineer still
+  reviews the text.
+- [`agent_summary.md`](examples/agent_summary.md): the agent's allowed ranges and the requirement behind each,
+  every trial it ran with its reasoning, its pick, and the digital thread's requirements check of that pick.
 - [`thread_report.md`](examples/thread_report.md): the digital thread report: requirement quality, model-vs-text
   checks, verification, test cases, and the traceability matrix.
 - [`surrogate_report.md`](examples/surrogate_report.md): the surrogate model: how well it predicts runs it never
@@ -110,6 +114,13 @@ Things to try:
   fewer sites qualify (4 drop to 1 in the default area), and the checker flags that the model no longer
   matches the requirement text. At 3000 no site in the default area qualifies.
 - Fix REQ-003 (the model says 1.2%, the text says 1.0%) and watch it move from INCONSISTENT to OK.
+- Change REQ-005's `>= 1000` to `>= 2000` and rerun `agent_tuner.py`. The agent reads its allowed ranges
+  from the same model, so its turbine-clearance range now starts at 2,000 m.
+
+The agent's ranges come from the model because hand-typed ones drifted. An earlier version allowed a
+500 m turbine clearance, and the agent picked a trial where 4 of its 6 sites were 516-845 m from a turbine,
+breaking REQ-005's 1,000 m. Its guardrails were obeyed; they were just wrong. Now the agent can't go below a
+requirement, and `digital_thread.check_run()` checks its pick against every modeled requirement.
 
 What's simplified: the `.sysml` file is SysML v2-style text read with a small parser, not a model exported from a
 SysML tool, and the requirements are a JSON file rather than a live Jama connection. A real thread would read both
@@ -118,7 +129,7 @@ through their APIs and also link to PLM (part and configuration data) and to sim
 ## Design principle
 
 The code computes every number. The LLM only decides what to try next, drafts tests and rewrites, and
-explains the trade-offs, and the harness checks its work: settings are clamped to safe ranges, repeated or
+explains the trade-offs, and the harness checks its work: settings are clamped to the ranges the requirements allow, repeated or
 malformed proposals are rejected, report numbers are verified against the data, and drafted tests that cite
 unknown requirements or leave out a threshold are rejected. LLM rewrites are suggestions for an engineer to approve.
 The surrogate model follows the same rule: it only predicts, it's scored on runs it never saw, and its

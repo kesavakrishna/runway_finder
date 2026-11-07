@@ -23,8 +23,8 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall be located within [TBD: what must be decided] of existing roads and have drainage capacity of at least [TBD: what must be decided]. _(Original requirement combined proximity to roads and drainage adequacy, which were vague and unmeasurable. Rewritten as a single requirement using 'shall' with two measurable clauses. Both quantitative limits are placeholders [TBD: what must be decided] to be determined by engineering analysis.)_
-- **REQ-009**: The airstrip surface shall have a load-bearing capacity of at least [TBD: what must be decided] and a surface friction coefficient of at least [TBD: what must be decided] for WindRunner operations. _(Vague term 'suitable' replaced with two explicit, measurable engineering criteria. 'Shall' used once to denote obligation. Placeholders indicate required load and friction values to be decided based on WindRunner specifications.)_
+- **REQ-008**: The airstrip shall be located within [TBD: maximum allowable distance] of existing roads and shall have drainage capacity meeting [TBD: specified standards]. _(Original requirement combined two vague criteria ('reasonably close' and 'adequate drainage'). Rewritten with 'shall' and [TBD] placeholders to make it measurable. Consider separating into two distinct requirements after [TBD] values are decided.)_
+- **REQ-009**: The airstrip surface shall have [TBD: minimum load-bearing capacity] and [TBD: surface condition specifications] to support WindRunner operations. _(Original used vague term 'suitable'. Rewritten with 'shall' and [TBD] placeholders for required measurable criteria. Specific values to be decided based on WindRunner specifications.)_
 
 ## 2. Model validation (model vs. requirement text vs. code)
 

@@ -7,7 +7,8 @@ puts them in one place, in the pipeline's order:
   - an "at a glance" table: one line per step, with its headline result
   - 1. the GIS screen's settings, sites and map         (run_settings.json, windrunner_candidates.csv/.png)
   - 2. the LLM-written site report                      (site_report.md)
-  - 3. the agent's trials and pick                      (agent_summary.md, agent_trace.json, agent_best_sites.png)
+  - 3. the agent's trials and pick, and whether the pick meets the requirements
+                                                        (agent_summary.md, agent_trace.json, agent_best_sites.png)
   - 4. the digital thread report                        (thread_report.md, traceability.csv, test_cases.json)
   - 5. the surrogate model report                       (surrogate_report.md, surrogate_trends.png)
   - caveats that apply across the project
@@ -102,10 +103,21 @@ def site_report_headline():
 
 
 def agent_headline():
+    """The agent's pick, and whether it meets the requirements. The check is redone here by the digital
+    thread (not read from the log), so it also works on logs from before the agent did its own check."""
+    import digital_thread as dt     # imported here so the rest of the report doesn't need the GIS libraries
     trace = json.loads(read("agent_trace.json"))
     best = trace["final"]["best_trial"]
-    sites = trace["trials"][best]["stats"]["n_sites"]
-    return f"{len(trace['trials'])} trials; picked trial {best} ({sites} sites)"
+    trial = trace["trials"][best]
+    check = dt.check_run(dt.load_model(path(dt.MODEL_FILE)), trial["settings"], trial["sites"])
+    failed = [rid for rid, (status, _) in check.items() if status == "FAIL"]
+    if not trial["sites"]:
+        verdict = "no sites to check against the requirements"
+    elif failed:
+        verdict = f"**the pick fails {', '.join(failed)}**"
+    else:
+        verdict = "the pick meets every modeled requirement"
+    return f"{len(trace['trials'])} trials; picked trial {best} ({trial['stats']['n_sites']} sites); {verdict}"
 
 
 def thread_headline():
@@ -180,8 +192,9 @@ def agent_section():
     if not exists("agent_summary.md"):
         return missing("agent_summary.md", "python agent_tuner.py")
     parts = [source_note("agent_summary.md", "agent_trace.json", "agent_best_sites.png"), "",
-             "> The LLM chose each trial's settings; the code ran every trial and computed every number. "
-             "The full log is in `agent_trace.json`.", "",
+             "> The LLM chose each trial's settings, within ranges taken from the requirements; the code ran "
+             "every trial and computed every number, and the digital thread checked the pick against the "
+             "requirements. The full log is in `agent_trace.json`.", "",
              embed("agent_summary.md")]
     if exists("agent_best_sites.png"):
         parts += ["", "![Sites from the agent's pick](agent_best_sites.png)"]
@@ -211,8 +224,8 @@ CAVEATS = """\
   drainage, ownership or wind data. Every site needs a proper survey.
 - **LLM text is checked for invented numbers, not for reasoning.** The site report and the agent's
   explanations can still compare things wrongly; an engineer reviews them.
-- **The agent is only as good as its goal and feedback.** It can't break the guardrails, but it can spend
-  rounds on small, unhelpful changes.
+- **The agent is only as good as its goal and feedback.** It can't choose settings outside what the
+  requirements allow, but it can spend rounds on small, unhelpful changes.
 - **The digital thread uses stand-ins.** `requirements.json` stands in for Jama and the `.sysml` file for a
   SysML tool such as Genesys; there's no CAD or PLM link yet.
 - **The surrogate model estimates.** It's least accurate where it saw few examples (large site counts and

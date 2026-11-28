@@ -59,6 +59,17 @@ TOP_N_FOR_STUDY = 100
 
 RUNS_FILE = "surrogate_runs.csv"
 
+# The experiment's numbers, in one place.
+N_RUNS = 150             # real screen runs to train on (change with --runs)
+SEED = 0                 # fixed randomness, so every run of this script gives the same design and models
+FOLDS = 5                # cross-validation: split the runs into 5 groups, test on each in turn
+N_TREES = 300            # decision trees in the random forest
+TEST_SHARE = 0.25        # for importance: hold back 25% of the runs to test on
+N_SHUFFLES = 30          # for importance: scramble each setting 30 times and average
+TREND_POINTS = 25        # values along each setting's range for its trend curve
+TRADE_LENGTHS = (1500, 1700, 1830, 2000, 2200, 2400, 2500)   # strip lengths for the trade study (m)
+SIZE_BINS = ((0, 5), (6, 15), (16, None))                    # site-count groups for the error split
+
 # Readable names for the report and the charts.
 LABELS = {
     "max_slope_pct": "Max slope per 30 m square (%)",
@@ -70,7 +81,7 @@ LABELS = {
 
 
 # ============================================================================= STEPS 1-2: THE DATASET
-def sample_settings(n, seed=0):
+def sample_settings(n, seed=SEED):
     """
     Choose n combinations of the 5 settings that cover the design space evenly.
 
@@ -149,11 +160,11 @@ def make_models():
     return {
         "Baseline (always predicts the average)": DummyRegressor(),
         "Linear regression": LinearRegression(),
-        "Random forest": RandomForestRegressor(n_estimators=300, random_state=0),
+        "Random forest": RandomForestRegressor(n_estimators=N_TREES, random_state=SEED),
     }
 
 
-def compare_models(df, folds=5):
+def compare_models(df, folds=FOLDS):
     """
     Score each model on runs it has NOT seen, using cross-validation.
 
@@ -168,7 +179,7 @@ def compare_models(df, folds=5):
     """
     from sklearn.model_selection import KFold, cross_val_predict, cross_validate
     X, y = df[FEATURES], df[TARGET]
-    cv = KFold(folds, shuffle=True, random_state=0)
+    cv = KFold(folds, shuffle=True, random_state=SEED)
     scores = {}
     for name, model in make_models().items():
         r = cross_validate(model, X, y, cv=cv, scoring=("r2", "neg_mean_absolute_error"))
@@ -189,14 +200,14 @@ def importance(df):
     from sklearn.inspection import permutation_importance
     from sklearn.model_selection import train_test_split
     X, y = df[FEATURES], df[TARGET]
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=0)
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=TEST_SHARE, random_state=SEED)
     model = make_models()["Random forest"].fit(X_train, y_train)
-    r = permutation_importance(model, X_test, y_test, n_repeats=30, random_state=0)
+    r = permutation_importance(model, X_test, y_test, n_repeats=N_SHUFFLES, random_state=SEED)
     ranked = sorted(zip(FEATURES, r.importances_mean, r.importances_std), key=lambda t: -t[1])
     return [(f, float(m), float(s)) for f, m, s in ranked]
 
 
-def trend(model, X, feature, n=25):
+def trend(model, X, feature, n=TREND_POINTS):
     """
     How does one setting move the answer, on average? (Known as partial dependence.)
     For each of n values across the setting's range: set that column to the value in EVERY run,
@@ -213,7 +224,7 @@ def trend(model, X, feature, n=25):
 
 
 # ============================================================================= STEP 5: TRADE STUDY
-def length_trade_study(model, prep, lengths=(1500, 1700, 1830, 2000, 2200, 2400, 2500)):
+def length_trade_study(model, prep, lengths=TRADE_LENGTHS):
     """
     What if REQ-001 demanded a longer strip? With every other setting at the screen's default,
     the surrogate predicts the site count for each length instantly. Then the real simulation is
@@ -250,13 +261,43 @@ def _style(ax):
     ax.tick_params(colors=MUTED, labelcolor=INK_2, labelsize=8, length=3)
 
 
+def draw_accuracy(ax, df, predicted):
+    """The top-left panel: predicted vs. real site count for every run. Points on the diagonal are perfect."""
+    from matplotlib.ticker import MaxNLocator
+    _style(ax)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))     # site counts are whole numbers
+    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    top = max(df[TARGET].max(), predicted.max()) * 1.05       # 5% headroom so no point sits on the edge
+    ax.plot([0, top], [0, top], color=MUTED, linewidth=0.8)
+    ax.scatter(df[TARGET], predicted, s=30, color=COLOR, edgecolor=SURFACE, linewidth=1.0, zorder=3)
+    ax.set_xlim(0, top)
+    ax.set_ylim(0, top)
+    ax.set_xlabel("Real sites (simulation)", color=INK_2, fontsize=9)
+    ax.set_ylabel("Predicted sites (surrogate)", color=INK_2, fontsize=9)
+    ax.set_title("Predictions on runs the model never saw", color=INK, fontsize=10, loc="left")
+
+
+def draw_trend(ax, feature, trend_curve, first_in_row):
+    """One trend panel: the average predicted site count as this setting varies, with its default marked."""
+    _style(ax)
+    x, y = trend_curve
+    ax.plot(x, y, color=COLOR, linewidth=2)
+    default = w.DEFAULT_SETTINGS[feature]
+    ax.axvline(default, color=MUTED, linewidth=0.8)
+    # label at the bottom of the panel, where the curve rarely is, so the two don't collide
+    ax.annotate("default", (default, 0), xycoords=("data", "axes fraction"), xytext=(3, 4),
+                textcoords="offset points", color=MUTED, fontsize=8)
+    ax.set_xlabel(LABELS[feature], color=INK_2, fontsize=9)
+    if first_in_row:
+        ax.set_ylabel("Predicted sites (average)", color=INK_2, fontsize=9)
+
+
 def save_chart(df, predicted, trends, path="surrogate_trends.png"):
     """
-    One figure, six panels:
+    One figure, six panels in a 2 x 3 grid:
       top left       predicted vs. real site count for every run (out-of-sample, from cross-validation).
-                     Points on the diagonal line are perfect predictions.
       other five     the trend curve for each setting, on a shared y-axis so the size of each
-                     setting's effect can be compared directly. The vertical line marks the default.
+                     setting's effect can be compared directly.
     """
     import matplotlib
     matplotlib.use("Agg")                     # draw to a file, no window
@@ -270,35 +311,15 @@ def save_chart(df, predicted, trends, path="surrogate_trends.png"):
     fig.text(0.06, 0.92, "Top left: accuracy on runs the model never saw.  Other panels: average predicted "
              "site count as one setting varies (the others unchanged); the vertical line is the default.",
              color=INK_2, fontsize=9)
-
-    ax = fig.add_subplot(grid[0, 0])
-    _style(ax)
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))     # site counts are whole numbers
-    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    top = max(df[TARGET].max(), predicted.max()) * 1.05
-    ax.plot([0, top], [0, top], color=MUTED, linewidth=0.8)
-    ax.scatter(df[TARGET], predicted, s=30, color=COLOR, edgecolor=SURFACE, linewidth=1.0, zorder=3)
-    ax.set_xlim(0, top); ax.set_ylim(0, top)
-    ax.set_xlabel("Real sites (simulation)", color=INK_2, fontsize=9)
-    ax.set_ylabel("Predicted sites (surrogate)", color=INK_2, fontsize=9)
-    ax.set_title("Predictions on runs the model never saw", color=INK, fontsize=10, loc="left")
+    draw_accuracy(fig.add_subplot(grid[0, 0]), df, predicted)
 
     trend_axes = []
     for i, feature in enumerate(FEATURES):
-        r, c = divmod(i + 1, 3)
-        ax = fig.add_subplot(grid[r, c], sharey=trend_axes[0] if trend_axes else None)
+        row, col = divmod(i + 1, 3)           # i + 1: the first cell is taken by the accuracy panel
+        shared = trend_axes[0] if trend_axes else None
+        ax = fig.add_subplot(grid[row, col], sharey=shared)
         trend_axes.append(ax)
-        _style(ax)
-        x, y = trends[feature]
-        ax.plot(x, y, color=COLOR, linewidth=2)
-        default = w.DEFAULT_SETTINGS[feature]
-        ax.axvline(default, color=MUTED, linewidth=0.8)
-        # label at the bottom of the panel, where the curve rarely is, so the two don't collide
-        ax.annotate("default", (default, 0), xycoords=("data", "axes fraction"), xytext=(3, 4),
-                    textcoords="offset points", color=MUTED, fontsize=8)
-        ax.set_xlabel(LABELS[feature], color=INK_2, fontsize=9)
-        if c == 0:
-            ax.set_ylabel("Predicted sites (average)", color=INK_2, fontsize=9)
+        draw_trend(ax, feature, trends[feature], first_in_row=(col == 0))
     trend_axes[0].set_ylim(bottom=0)
     trend_axes[0].yaxis.set_major_locator(MaxNLocator(integer=True))
     fig.savefig(path, dpi=150, facecolor=SURFACE, bbox_inches="tight")
@@ -306,7 +327,7 @@ def save_chart(df, predicted, trends, path="surrogate_trends.png"):
     print("Saved", path)
 
 
-def error_by_size(df, predicted, bins=((0, 5), (6, 15), (16, None))):
+def error_by_size(df, predicted, bins=SIZE_BINS):
     """
     The average miss, split by how many sites the real screen found. An overall average can hide
     that a model is good for common cases and poor for rare ones. Returns (label, runs, average miss).
@@ -314,123 +335,201 @@ def error_by_size(df, predicted, bins=((0, 5), (6, 15), (16, None))):
     miss = np.abs(np.asarray(predicted) - df[TARGET].to_numpy())
     rows = []
     for lo, hi in bins:
-        mask = (df[TARGET] >= lo) & (df[TARGET] <= (hi if hi is not None else np.inf))
-        if mask.any():
-            rows.append((f"{lo}-{hi}" if hi is not None else f"{lo}+", int(mask.sum()), float(miss[mask].mean())))
+        upper = hi if hi is not None else np.inf          # None means "and above"
+        in_bin = (df[TARGET] >= lo) & (df[TARGET] <= upper)
+        if not in_bin.any():
+            continue
+        label = f"{lo}-{hi}" if hi is not None else f"{lo}+"
+        rows.append((label, int(in_bin.sum()), float(miss[in_bin].mean())))
     return rows
+
+
+# ------------------------------------------------------------------ the report, one section at a time
+# Each *_section() returns a list of Markdown lines, ending with a blank line.
+# write_report() at the bottom just puts them in order, so it reads like the report's table of contents.
+
+def table(header, rows):
+    """Markdown table lines: a header row, the |---| row, then one line per row of cells."""
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    return lines + ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
+
+
+def trade_bias(trade):
+    """One sentence on the trade study's misses: all the same way (a bias), or both ways."""
+    misses = [pred - real for _, pred, real in trade]
+    all_over = all(m > 0 for m in misses)
+    all_under = all(m < 0 for m in misses)
+    if not (all_over or all_under):
+        return f"Its misses go both ways, {min(misses):+.1f} to {max(misses):+.1f} sites."
+    word = "over" if all_over else "under"
+    first, last = trade[0], trade[-1]
+    average_miss = np.mean(np.abs(misses))
+    return (f"The surrogate {word}-predicts at every length (by {average_miss:.1f} sites on average): "
+            f"from {first[0]:,} to {last[0]:,} m it predicts {first[1]:.1f} -> {last[1]:.1f} sites, "
+            f"while the real screen finds {first[2]} -> {last[2]}.")
+
+
+def findings_section(scores, ranked, trends, by_size, bias):
+    """The three headline findings. Every number comes from the results; nothing is typed in by hand."""
+    forest, linear = scores["Random forest"], scores["Linear regression"]
+    (top, top_drop, _), (_, next_drop, _) = ranked[0], ranked[1]
+    _, top_y = trends[top]
+    # (label, runs, average miss) for the smallest and the largest site counts
+    small_label, _, small_miss = by_size[0]
+    large_label, large_runs, large_miss = by_size[-1]
+    accuracy = (f"- **Accuracy:** on runs it never saw, the random forest scores R² {forest['r2']:.2f} "
+                f"and is off by {forest['mae']:.1f} sites on average, "
+                f"against {linear['r2']:.2f} for a straight-line model. "
+                f"But the miss grows with the answer: "
+                f"{small_miss:.1f} sites when the real count is {small_label}, "
+                f"{large_miss:.1f} when it's {large_label} (only {large_runs} such runs to learn from).")
+    matters = (f"- **{LABELS[top]} matters most by far:** scrambling it drops R² by {top_drop:.2f}, "
+               f"versus {next_drop:.2f} for the next setting. "
+               f"Across its range the average predicted site count "
+               f"goes from {top_y[0]:.1f} to {top_y[-1]:.1f}.")
+    caught = f"- **The real-screen check caught a bias:** {bias[0].lower() + bias[1:]}"
+    return ["## Key findings", "", accuracy, matters, caught, ""]
+
+
+def dataset_section(df):
+    """What the model was trained on: how many runs, each setting's range, and the spread of answers."""
+    rows = []
+    for f in FEATURES:
+        lo, hi = BOUNDS[f]
+        rows.append([LABELS[f], f"{lo:g} to {hi:g}", f"{w.DEFAULT_SETTINGS[f]:g}"])
+    counts = df[TARGET]
+    return ["## The dataset", "",
+            f"{len(df)} runs of the real screen, chosen by a Latin hypercube across these ranges "
+            f"(the site cap was lifted to {TOP_N_FOR_STUDY}):", "",
+            *table(["Setting", "Range", "Default"], rows), "",
+            f"Sites found per run: {counts.min()} to {counts.max()} (median {counts.median():g}).", ""]
+
+
+def models_section(scores, by_size):
+    """How well each model predicts runs it never saw, and how the best one's miss grows with the answer."""
+    heading = f"## Which model predicts best ({FOLDS}-fold cross-validation, on runs each model never saw)"
+    score_header = ["Model", "R² (1 = perfect, 0 = no better than the average)", "Average error (sites)"]
+    score_rows = []
+    for name, s in scores.items():
+        score_rows.append([name, f"{s['r2']:.2f} (± {s['r2_spread']:.2f})", f"{s['mae']:.1f}"])
+    size_rows = [[label, n, f"{miss:.1f}"] for label, n, miss in by_size]
+    return [heading, "",
+            *table(score_header, score_rows), "",
+            "The random forest's miss, split by how many sites the real screen found:", "",
+            *table(["Real site count", "Runs", "Average miss (sites)"], size_rows), "",
+            "Most runs find few sites, so the model has seen few examples of large counts and is least "
+            "accurate there. More runs in that region would help.", ""]
+
+
+def importance_section(ranked):
+    """The settings ranked by how much the predictions suffer when each one is scrambled."""
+    rows = [[i, LABELS[f], f"{mean:.2f} (± {spread:.2f})"] for i, (f, mean, spread) in enumerate(ranked, 1)]
+    return ["## Which settings matter most (permutation importance, random forest)", "",
+            "How much worse the predictions get (drop in R²) when one setting is scrambled. "
+            "A drop above 1 is possible: it means that with this setting scrambled, "
+            "the predictions are far worse than just guessing the average.", "",
+            *table(["Rank", "Setting", "Drop in R²"], rows), ""]
+
+
+def trends_section(trends):
+    """The numbers behind the chart: each trend curve at the low end, middle and high end of its range."""
+    rows = []
+    for f in FEATURES:
+        x, y = trends[f]
+        mid = len(x) // 2
+        low = f"{y[0]:.1f} at {x[0]:g}"
+        middle = f"{y[mid]:.1f} at {x[mid]:g}"
+        high = f"{y[-1]:.1f} at {x[-1]:g}"
+        rows.append([LABELS[f], low, middle, high])
+    return ["## How each setting moves the answer (trend curves)", "",
+            "The average predicted site count at the low end, middle, and high end of each range "
+            "(the numbers behind the chart):", "",
+            *table(["Setting", "Low", "Middle", "High"], rows), "",
+            "![Surrogate trends](surrogate_trends.png)", ""]
+
+
+def trade_section(trade, bias, n_runs):
+    """The strip-length trade study: the surrogate's answer next to the real screen's, and why they differ."""
+    rows = [[f"{length:,}", f"{pred:.1f}", real, f"{pred - real:+.1f}"] for length, pred, real in trade]
+    setup = "Every other setting at the screen's default. The surrogate predicts; the real screen checks."
+    why = ("Good on average is not the same as good at one particular point. "
+           "A likely reason here: the default slope limit sits where "
+           "the site count changes fastest with slope, "
+           f"and {n_runs} runs spread over 5 settings leave few runs near this exact combination, "
+           "so nearby runs with more sites pull the prediction around. "
+           "The usual fix is to add real runs concentrated around the point you care about "
+           "(adaptive sampling), and this check is how you find out that you need to.")
+    return ["## Trade study: what if the strip had to be longer? (REQ-001)", "",
+            setup, "",
+            *table(["Strip length (m)", "Surrogate predicts", "Real screen finds", "Off by"], rows), "",
+            bias, why, ""]
+
+
+# The same in every report, so it's plain text rather than a function.
+LIMITS_SECTION = [
+    "## Limits", "",
+    "- **Here the real screen takes seconds**, so the surrogate is a demonstration of the method. It pays "
+    "off when each real run takes hours (CFD, structural analysis), and the same steps apply.",
+    "- **It's only valid inside the sampled ranges and for this area.** Outside them it isn't extrapolating "
+    "physics, it's guessing.",
+    "- **It predicts, it doesn't decide.** Its answers are approximate, so anything important is re-run "
+    "with the real screen, as the trade study does above.",
+    "- **The site count jumps in whole steps** (a site either fits or it doesn't), so some error is "
+    "unavoidable for a smooth model.", ""]
 
 
 def write_report(df, scores, ranked, trends, trade, predicted, path="surrogate_report.md"):
     """Write surrogate_report.md: every number behind the chart, as tables, plus the limits."""
-    best = scores["Random forest"]
     by_size = error_by_size(df, predicted)
-    # The headline numbers, all computed from the results above (nothing here is typed in by hand).
-    (top, top_drop, _), (_, next_drop, _) = ranked[0], ranked[1]
-    top_x, top_y = trends[top]
-    misses = [pred - real for _, pred, real in trade]
-    if all(m > 0 for m in misses) or all(m < 0 for m in misses):
-        word = "over" if misses[0] > 0 else "under"
-        bias = (f"The surrogate {word}-predicts at every length (by {np.mean(np.abs(misses)):.1f} sites on average): "
-                f"from {trade[0][0]:,} to {trade[-1][0]:,} m it predicts {trade[0][1]:.1f} -> {trade[-1][1]:.1f} sites, "
-                f"while the real screen finds {trade[0][2]} -> {trade[-1][2]}.")
-    else:
-        bias = f"Its misses go both ways, {min(misses):+.1f} to {max(misses):+.1f} sites."
-    L = ["# Surrogate model of the airstrip screen", "",
-         "A machine-learning model trained on runs of the real GIS screen, to predict how many distinct "
-         "sites it finds for any combination of 5 settings.", "",
-         "## Key findings", "",
-         f"- **Accuracy:** on runs it never saw, the random forest scores R² {best['r2']:.2f} and is off by "
-         f"{best['mae']:.1f} sites on average, against {scores['Linear regression']['r2']:.2f} for a straight-line model. "
-         f"But the miss grows with the answer: {by_size[0][2]:.1f} sites when the real count is {by_size[0][0]}, "
-         f"{by_size[-1][2]:.1f} when it's {by_size[-1][0]} (only {by_size[-1][1]} such runs to learn from).",
-         f"- **{LABELS[top]} matters most by far:** scrambling it drops R² by {top_drop:.2f}, versus {next_drop:.2f} "
-         f"for the next setting. Across its range the average predicted site count goes from {top_y[0]:.1f} to "
-         f"{top_y[-1]:.1f}.",
-         f"- **The real-screen check caught a bias:** {bias[0].lower() + bias[1:]}", "",
-         "## The dataset", "",
-         f"{len(df)} runs of the real screen, chosen by a Latin hypercube across these ranges "
-         f"(the site cap was lifted to {TOP_N_FOR_STUDY}):", "",
-         "| Setting | Range | Default |", "|---|---|---|"]
-    for f in FEATURES:
-        L.append(f"| {LABELS[f]} | {BOUNDS[f][0]:g} to {BOUNDS[f][1]:g} | {w.DEFAULT_SETTINGS[f]:g} |")
-    L += ["", f"Sites found per run: {df[TARGET].min()} to {df[TARGET].max()} "
-          f"(median {df[TARGET].median():g}).", "",
-          "## Which model predicts best (5-fold cross-validation, on runs each model never saw)", "",
-          "| Model | R² (1 = perfect, 0 = no better than the average) | Average error (sites) |",
-          "|---|---|---|"]
-    for name, s in scores.items():
-        L.append(f"| {name} | {s['r2']:.2f} (± {s['r2_spread']:.2f}) | {s['mae']:.1f} |")
-    L += ["", "The random forest's miss, split by how many sites the real screen found:", "",
-          "| Real site count | Runs | Average miss (sites) |", "|---|---|---|"]
-    L += [f"| {label} | {n} | {m:.1f} |" for label, n, m in by_size]
-    L += ["", "Most runs find few sites, so the model has seen few examples of large counts and is least "
-          "accurate there. More runs in that region would help.", "",
-          "## Which settings matter most (permutation importance, random forest)", "",
-          "How much worse the predictions get (drop in R²) when one setting is scrambled. A drop above 1 is "
-          "possible: it means that with this setting scrambled, the predictions are far worse than just "
-          "guessing the average.", "",
-          "| Rank | Setting | Drop in R² |", "|---|---|---|"]
-    for i, (f, m, s) in enumerate(ranked, 1):
-        L.append(f"| {i} | {LABELS[f]} | {m:.2f} (± {s:.2f}) |")
-    L += ["", "## How each setting moves the answer (trend curves)", "",
-          "The average predicted site count at the low end, middle, and high end of each range "
-          "(the numbers behind the chart):", "",
-          "| Setting | Low | Middle | High |", "|---|---|---|---|"]
-    for f in FEATURES:
-        x, y = trends[f]
-        mid = len(x) // 2
-        L.append(f"| {LABELS[f]} | {y[0]:.1f} at {x[0]:g} | {y[mid]:.1f} at {x[mid]:g} | {y[-1]:.1f} at {x[-1]:g} |")
-    L += ["", "![Surrogate trends](surrogate_trends.png)", "",
-          "## Trade study: what if the strip had to be longer? (REQ-001)", "",
-          "Every other setting at the screen's default. The surrogate predicts; the real screen checks.", "",
-          "| Strip length (m) | Surrogate predicts | Real screen finds | Off by |", "|---|---|---|---|"]
-    for length, pred, real in trade:
-        L.append(f"| {length:,} | {pred:.1f} | {real} | {pred - real:+.1f} |")
-    L += ["", bias,
-          "Good on average is not the same as good at one particular point. A likely reason here: the default slope "
-          "limit sits where the site count changes fastest with slope, and 150 runs spread over 5 settings leave few "
-          "runs near this exact combination, so nearby runs with more sites pull the prediction around. The usual "
-          "fix is to add real runs concentrated around the point you care about (adaptive sampling), and this check "
-          "is how you find out that you need to.", "",
-          "## Limits", "",
-          "- **Here the real screen takes seconds**, so the surrogate is a demonstration of the method. It pays "
-          "off when each real run takes hours (CFD, structural analysis), and the same steps apply.",
-          "- **It's only valid inside the sampled ranges and for this area.** Outside them it isn't extrapolating "
-          "physics, it's guessing.",
-          "- **It predicts, it doesn't decide.** Its answers are approximate, so anything important is re-run "
-          "with the real screen, as the trade study does above.",
-          "- **The site count jumps in whole steps** (a site either fits or it doesn't), so some error is "
-          "unavoidable for a smooth model.", ""]
+    bias = trade_bias(trade)
+    intro = ["# Surrogate model of the airstrip screen", "",
+             "A machine-learning model trained on runs of the real GIS screen, to predict how many distinct "
+             "sites it finds for any combination of 5 settings.", ""]
+    lines = (intro
+             + findings_section(scores, ranked, trends, by_size, bias)
+             + dataset_section(df)
+             + models_section(scores, by_size)
+             + importance_section(ranked)
+             + trends_section(trends)
+             + trade_section(trade, bias, len(df))
+             + LIMITS_SECTION)
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(L))
+        f.write("\n".join(lines))
     print("Saved", path)
 
 
 # ============================================================================= MAIN
+def load_or_run_dataset(prep, runs, fresh):
+    """
+    Steps 1-2: the dataset. Like the map cache, the runs are saved so the slow part happens once,
+    and saved one at a time, so an interrupted campaign resumes instead of starting over.
+    """
+    design = sample_settings(runs)
+    if fresh and os.path.exists(RUNS_FILE):
+        os.remove(RUNS_FILE)         # only deleted when you ask for it
+    done = finished_runs(RUNS_FILE, design)
+    other_design_saved = done == 0 and os.path.exists(RUNS_FILE)
+    if other_design_saved:
+        # Those runs cost real simulation time, so never delete them silently.
+        raise SystemExit(f"{RUNS_FILE} holds runs from a different design (another --runs value?). "
+                         "Use the same --runs as before, or --fresh to delete them and start over.")
+    if done == len(design):
+        print(f"Loaded {done} runs from {RUNS_FILE} (use --fresh to rerun them)")
+    else:
+        resuming = f", resuming after {done} saved runs" if done else ""
+        print(f"Running the real screen {len(design) - done} times (a few seconds each){resuming}...")
+        simulate(prep, design[done:], save_to=RUNS_FILE)
+    return pd.read_csv(RUNS_FILE)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runs", type=int, default=150, help="how many real simulation runs to train on")
+    ap.add_argument("--runs", type=int, default=N_RUNS, help="how many real simulation runs to train on")
     ap.add_argument("--fresh", action="store_true", help=f"ignore {RUNS_FILE} and rerun the simulations")
     args = ap.parse_args()
 
     prep = w.prepare()
-    # Steps 1-2: the dataset. Like the map cache, the runs are saved so the slow part happens once,
-    # and saved one at a time, so an interrupted campaign resumes instead of starting over.
-    design = sample_settings(args.runs)
-    if args.fresh and os.path.exists(RUNS_FILE):
-        os.remove(RUNS_FILE)         # only deleted when you ask for it
-    done = finished_runs(RUNS_FILE, design)
-    if done == 0 and os.path.exists(RUNS_FILE):
-        # Saved runs from a different design. They cost real simulation time, so never delete them silently.
-        raise SystemExit(f"{RUNS_FILE} holds runs from a different design (another --runs value?). Use the same "
-                         "--runs as before, or --fresh to delete them and start over.")
-    if done < len(design):
-        print(f"Running the real screen {len(design) - done} times (a few seconds each)"
-              + (f", resuming after {done} saved runs" if done else "") + "...")
-        simulate(prep, design[done:], save_to=RUNS_FILE)
-    else:
-        print(f"Loaded {done} runs from {RUNS_FILE} (use --fresh to rerun them)")
-    df = pd.read_csv(RUNS_FILE)
+    df = load_or_run_dataset(prep, args.runs, args.fresh)
 
     # Step 3: compare the models fairly.
     scores, predicted = compare_models(df)

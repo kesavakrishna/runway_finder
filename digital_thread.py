@@ -54,6 +54,8 @@ import windrunner_strip_finder as w
 
 REQ_FILE = "requirements.json"
 MODEL_FILE = "windrunner_ground_ops.sysml"
+SAME_NUMBER = 1e-9       # two numbers closer than this count as equal (floats are rarely exactly equal)
+LLM_TEMPERATURE = 0.2    # low, so the LLM's drafts stay close to the requirements instead of getting creative
 
 # ============================================================================ PART 1: REQUIREMENTS QUALITY
 # Simple word rules based on common requirements-writing guidance (INCOSE). They are a first pass:
@@ -137,21 +139,10 @@ def parse_model(text):
         body = _block(text, m.end() - 1)                          # everything inside its { ... }
         doc = re.search(r"doc /\*(.*?)\*/", body, re.S)           # the text between doc /* and */
         c = re.search(r"require constraint\s*\{\s*(.*?)\s*\}", body, re.S)   # the rule inside its braces
-        expr, con = (c.group(1).strip() if c else None), None
-        # Step 2: split the rule into its three pieces, so code can use it.
-        if expr:
-            # Form 1, a comparison:  strip.lengthM >= 1830  ->  attr, op, value
-            mm = re.fullmatch(r"([\w.]+)\s*(>=|<=|==|>|<)\s*(-?[\d.]+)", expr)
-            if mm:
-                con = {"attr": mm.group(1), "op": mm.group(2), "value": float(mm.group(3))}
-            else:
-                # Form 2, a list:  site.landCoverClass in (20, 30, 40, 60)  ->  attr, "in", [20, 30, 40, 60]
-                mm = re.fullmatch(r"([\w.]+)\s+in\s+\(([^)]*)\)", expr)
-                if mm:
-                    con = {"attr": mm.group(1), "op": "in",
-                           "value": sorted(float(v) for v in mm.group(2).split(","))}
-        defs[m.group(2)] = {"id": m.group(1), "def": m.group(2), "doc": doc.group(1).strip() if doc else "",
-                            "expr": expr, "constraint": con}
+        expr = c.group(1).strip() if c else None
+        defs[m.group(2)] = {"id": m.group(1), "def": m.group(2),
+                            "doc": doc.group(1).strip() if doc else "",
+                            "expr": expr, "constraint": parse_constraint(expr)}
     # Step 3: the traceability links. These take two hops:
     #   requirement minStripLength : MinStripLength;        usage name -> definition name
     #   satisfy minStripLength by candidateSite.strip;      usage name -> responsible part
@@ -165,6 +156,24 @@ def parse_model(text):
     return model
 
 
+def parse_constraint(expr):
+    """
+    Step 2 of parse_model(): split a rule into its three pieces, so code can use it.
+    Returns {"attr", "op", "value"}, or None if the rule is missing or in a form we don't read.
+    """
+    if not expr:
+        return None
+    # Form 1, a comparison:  strip.lengthM >= 1830  ->  attr, op, value
+    mm = re.fullmatch(r"([\w.]+)\s*(>=|<=|==|>|<)\s*(-?[\d.]+)", expr)
+    if mm:
+        return {"attr": mm.group(1), "op": mm.group(2), "value": float(mm.group(3))}
+    # Form 2, a list:  site.landCoverClass in (20, 30, 40, 60)  ->  attr, "in", [20, 30, 40, 60]
+    mm = re.fullmatch(r"([\w.]+)\s+in\s+\(([^)]*)\)", expr)
+    if mm:
+        return {"attr": mm.group(1), "op": "in", "value": sorted(float(v) for v in mm.group(2).split(","))}
+    return None
+
+
 def load_model(path=MODEL_FILE):
     """
     Read and parse the system model file. A relative path is taken from this project's folder, so
@@ -174,7 +183,7 @@ def load_model(path=MODEL_FILE):
         return parse_model(f.read())
 
 
-# ============================================================================ PART 3: MODEL VS. REQUIREMENT TEXT
+# ======================================================================= PART 3: MODEL VS. REQUIREMENT TEXT
 def numbers_in(text):
     """Every number in a piece of text: "1,830 m at a 34:1 slope" -> [1830.0, 34.0, 1.0]."""
     return [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", text)]
@@ -199,16 +208,17 @@ def check_consistency(req, entry):
     if not con:
         return []
     if con["op"] in (">=", "<=", ">", "<"):
-        if not any(abs(con["value"] - n) < 1e-9 for n in numbers_in(req["text"])):
+        if not any(abs(con["value"] - n) < SAME_NUMBER for n in numbers_in(req["text"])):
             return [f"model says {con['attr']} {con['op']} {con['value']:g}, but the requirement text says: "
                     f"\"{req['text']}\""]
     if con["op"] == "in" and con["attr"].endswith("landCoverClass"):
         if sorted(float(v) for v in w.SUITABLE_LANDCOVER) != con["value"]:
-            return [f"model allows land-cover classes {con['value']}, but the screen code uses {w.SUITABLE_LANDCOVER}"]
+            return [f"model allows land-cover classes {con['value']}, "
+                    f"but the screen code uses {w.SUITABLE_LANDCOVER}"]
     return []
 
 
-# ============================================================================ PART 4: MODEL -> SCREEN SETTINGS
+# ========================================================================== PART 4: MODEL -> SCREEN SETTINGS
 # The WIRING between the model's names and the GIS code's names. This hand-written table IS the
 # integration: in a real digital thread, mapping one tool's names onto another's is most of the work.
 # For each model attribute:
@@ -290,16 +300,12 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
             if not vals:
                 results[rid] = ("NO DATA", "no sites (or no values) to check")
                 continue
-            ok = sum(OPS[con["op"]](v, con["value"]) for v in vals)    # how many sites meet it (True counts as 1)
+            # How many sites meet it (True counts as 1).
+            ok = sum(OPS[con["op"]](v, con["value"]) for v in vals)
             status = "PASS" if ok == len(vals) else "FAIL"
             detail = f"{ok}/{len(vals)} sites meet {con['attr']} {con['op']} {con['value']:g}"
-            # The what-if for a model/text disagreement: re-check using the text's number.
-            text_nums = [n for n in numbers_in(req_text.get(rid, "")) if n != con["value"]]
-            if rid in inconsistent and text_nums:
-                alt = min(text_nums, key=lambda n: abs(n - con["value"]))   # the text's version of this threshold
-                ok_alt = sum(OPS[con["op"]](v, alt) for v in vals)
-                alt_s = f"{alt:.1f}" if alt == int(alt) and alt < 10 else f"{alt:g}"   # show "1.0", not "1"
-                detail += f"; under the text's {alt_s} instead, {ok_alt}/{len(vals)} would pass"
+            if rid in inconsistent:
+                detail += text_what_if(con, vals, req_text.get(rid, ""))
             results[rid] = (status, detail)
         elif rid in enforced or info.get("enforced_by"):
             # No result column, but the screen enforces the rule, so every reported site meets it.
@@ -308,6 +314,20 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
         else:
             results[rid] = ("NOT VERIFIED", f"no automated check for {con['attr']}")
     return results
+
+
+def text_what_if(con, vals, text):
+    """
+    For a model/text disagreement: how many sites would pass under the TEXT's number instead?
+    Returns the extra words for the detail column, or "" if the text has no other number.
+    """
+    text_nums = [n for n in numbers_in(text) if n != con["value"]]
+    if not text_nums:
+        return ""
+    alt = min(text_nums, key=lambda n: abs(n - con["value"]))   # the text's version of this threshold
+    ok_alt = sum(OPS[con["op"]](v, alt) for v in vals)
+    alt_s = f"{alt:.1f}" if alt == int(alt) and alt < 10 else f"{alt:g}"   # show "1.0", not "1"
+    return f"; under the text's {alt_s} instead, {ok_alt}/{len(vals)} would pass"
 
 
 def check_run(model, settings, sites):
@@ -355,8 +375,10 @@ def template_tests(model):
             criteria = (f"Land-cover filter allows exactly classes {[int(v) for v in con['value']]}."
                         if con["op"] == "in" else
                         f"Screen setting '{info.get('setting')}' equals {con['value']:g} from the model.")
-        tests.append({"test_id": f"TC-{rid}-01", "requirement_id": rid, "objective": entry["doc"] or entry["def"],
-                      "procedure": procedure, "pass_criteria": criteria, "automated": True, "source": "template"})
+        tests.append({"test_id": f"TC-{rid}-01", "requirement_id": rid,
+                      "objective": entry["doc"] or entry["def"],
+                      "procedure": procedure, "pass_criteria": criteria,
+                      "automated": True, "source": "template"})
     return tests
 
 
@@ -396,39 +418,52 @@ def llm_tests(reqs, model, chat):
     lines = []
     for r in reqs:
         con = model.get(r["id"], {}).get("expr")
-        lines.append(f'- {r["id"]} ({r["name"]}): {r["text"]}' + (f"  [model constraint: {con}]" if con else ""))
-    reply = chat([{"role": "user", "content": TEST_PROMPT + "\n".join(lines)}], temperature=0.2)
-    # Pull the JSON out of the reply (from the first "{" to the last "}"); a broken reply means no drafts.
-    m = re.search(r"\{.*\}", reply, re.S)
-    try:
-        drafted = json.loads(m.group())["tests"] if m else []
-    except (json.JSONDecodeError, KeyError, TypeError):
-        drafted = []
-    valid_ids = {r["id"] for r in reqs}
+        rule = f"  [model constraint: {con}]" if con else ""
+        lines.append(f'- {r["id"]} ({r["name"]}): {r["text"]}' + rule)
+    reply = chat([{"role": "user", "content": TEST_PROMPT + "\n".join(lines)}], temperature=LLM_TEMPERATURE)
     text_by_id = {r["id"]: r["text"] for r in reqs}
     accepted, rejected = [], []
-    for t in drafted:
+    for t in reply_list(reply, "tests"):
         if not isinstance(t, dict):
             continue
-        rid = t.get("requirement_id")
-        missing = [k for k in ("test_id", "requirement_id", "procedure", "pass_criteria") if not t.get(k)]
-        if missing:
-            rejected.append({**t, "reason": f"missing {missing}"})
-        elif rid not in valid_ids:
-            rejected.append({**t, "reason": f"cites unknown requirement {rid}"})
+        reason = rejection_reason(t, text_by_id, model)
+        if reason:
+            rejected.append({**t, "reason": reason})
         else:
-            # The threshold check: the pass criteria must contain at least one of the numbers this
-            # requirement is about (from its text, plus the model's value).
-            needed = numbers_in(text_by_id[rid])
-            con = model.get(rid, {}).get("constraint")
-            if con and con["op"] in (">=", "<=", ">", "<", "=="):   # "==" so e.g. "penetrations == 0" counts
-                needed = needed + [con["value"]]
-            have = numbers_in(str(t["pass_criteria"]))
-            if needed and not any(abs(a - b) < 1e-9 for a in needed for b in have):
-                rejected.append({**t, "reason": "pass criteria leave out the requirement's threshold"})
-            else:
-                accepted.append({**t, "source": "llm-draft (needs engineer review)"})
+            accepted.append({**t, "source": "llm-draft (needs engineer review)"})
     return accepted, rejected
+
+
+def rejection_reason(t, text_by_id, model):
+    """Why the harness rejects one drafted test, or None if it passes every check."""
+    rid = t.get("requirement_id")
+    missing = [k for k in ("test_id", "requirement_id", "procedure", "pass_criteria") if not t.get(k)]
+    if missing:
+        return f"missing {missing}"
+    if rid not in text_by_id:
+        return f"cites unknown requirement {rid}"
+    # The threshold check: the pass criteria must contain at least one of the numbers this
+    # requirement is about (from its text, plus the model's value).
+    needed = numbers_in(text_by_id[rid])
+    con = model.get(rid, {}).get("constraint")
+    if con and con["op"] in (">=", "<=", ">", "<", "=="):   # "==" so e.g. "penetrations == 0" counts
+        needed = needed + [con["value"]]
+    have = numbers_in(str(t["pass_criteria"]))
+    if needed and not any(abs(a - b) < SAME_NUMBER for a in needed for b in have):
+        return "pass criteria leave out the requirement's threshold"
+    return None
+
+
+def reply_list(reply, key):
+    """
+    Pull the JSON out of an LLM reply (from the first "{" to the last "}") and return its `key` list.
+    A broken reply gives an empty list, so the thread carries on with no drafts.
+    """
+    m = re.search(r"\{.*\}", reply, re.S)
+    try:
+        return json.loads(m.group())[key] if m else []
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return []
 
 
 # The LLM's instructions for rewrites. "[TBD: ...]" stops it from inventing numbers: deciding the
@@ -454,17 +489,13 @@ def llm_rewrites(reqs, quality, chat):
     if not flagged:
         return []
     body = "\n".join(f'- {r["id"]}: {r["text"]}  Problems: {"; ".join(quality[r["id"]])}' for r in flagged)
-    reply = chat([{"role": "user", "content": QUALITY_PROMPT + body}], temperature=0.2)
-    m = re.search(r"\{.*\}", reply, re.S)
-    try:
-        sugg = json.loads(m.group())["suggestions"] if m else []
-    except (json.JSONDecodeError, KeyError, TypeError):
-        return []
+    reply = chat([{"role": "user", "content": QUALITY_PROMPT + body}], temperature=LLM_TEMPERATURE)
     ids = {r["id"] for r in flagged}
-    return [s for s in sugg if isinstance(s, dict) and s.get("id") in ids and s.get("suggested_text")]
+    return [s for s in reply_list(reply, "suggestions")
+            if isinstance(s, dict) and s.get("id") in ids and s.get("suggested_text")]
 
 
-# ============================================================================ PART 7: TRACEABILITY MATRIX AND REPORT
+# =================================================================== PART 7: TRACEABILITY MATRIX AND REPORT
 def build_trace(reqs, model, quality, consistency, provenance, verification, tests):
     """
     The traceability matrix: one row per requirement, following its thread end to end:
@@ -485,18 +516,7 @@ def build_trace(reqs, model, quality, consistency, provenance, verification, tes
     for r in reqs:
         rid, entry = r["id"], model.get(r["id"])
         status_v = verification.get(rid, ("NOT VERIFIED", "not in the model"))[0]
-        flags = []
-        if consistency[rid]:
-            flags.append("INCONSISTENT")
-        if status_v == "FAIL":
-            flags.append("FAILING")
-        if quality[rid]:
-            flags.append("NEEDS REWRITE")
-        if not entry:
-            flags.append("GAP: not in model")
-        elif status_v.startswith("NOT") or status_v == "NO DATA":
-            flags.append("GAP: not verified")
-        overall = "; ".join(flags) or "OK"
+        overall = "; ".join(status_flags(consistency[rid], status_v, quality[rid], entry)) or "OK"
         rows.append({
             "requirement": rid, "name": r["name"],
             "quality_issues": len(quality[rid]),
@@ -511,6 +531,23 @@ def build_trace(reqs, model, quality, consistency, provenance, verification, tes
     return rows
 
 
+def status_flags(consistency_issues, status_v, quality_issues, entry):
+    """The flags listed in build_trace(), for one requirement. No flags means OK."""
+    flags = []
+    if consistency_issues:
+        flags.append("INCONSISTENT")
+    if status_v == "FAIL":
+        flags.append("FAILING")
+    if quality_issues:
+        flags.append("NEEDS REWRITE")
+    not_checked = status_v.startswith("NOT") or status_v == "NO DATA"
+    if not entry:
+        flags.append("GAP: not in model")
+    elif not_checked:
+        flags.append("GAP: not verified")
+    return flags
+
+
 def write_report(path, reqs, quality, rewrites, consistency, settings, provenance, stats, verification,
                  tests, rejected, rows):
     """
@@ -519,49 +556,87 @@ def write_report(path, reqs, quality, rewrites, consistency, settings, provenanc
     5 test cases, 6 traceability matrix, 7 what needs attention (a to-do item for every non-OK row).
     It only formats results that were already computed; nothing new is calculated here.
     """
-    L = ["# WindRunner airstrip siting: digital thread report", "",
-         "_Illustrative requirements and model written for this demo; not Radia data._", ""]
+    lines = (["# WindRunner airstrip siting: digital thread report", "",
+              "_Illustrative requirements and model written for this demo; not Radia data._", ""]
+             + summary_section(reqs, stats, rows)
+             + quality_section(reqs, quality, rewrites)
+             + consistency_section(consistency)
+             + settings_section(settings, provenance)
+             + verification_section(verification)
+             + tests_section(tests, rejected)
+             + matrix_section(rows)
+             + attention_section(rows, verification))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def summary_section(reqs, stats, rows):
     n_ok = sum(row["status"] == "OK" for row in rows)
-    L += ["## Summary", "", f"{len(reqs)} requirements: {n_ok} OK, {len(reqs) - n_ok} need attention (section 7). "
-          f"The screen, run with settings taken from the model, found {stats['n_sites']} site(s).", ""]
+    return ["## Summary", "",
+            f"{len(reqs)} requirements: {n_ok} OK, {len(reqs) - n_ok} need attention (section 7). "
+            f"The screen, run with settings taken from the model, found {stats['n_sites']} site(s).", ""]
 
-    L += ["## 1. Requirements quality", "", "| Req | Problems found |", "|---|---|"]
+
+def quality_section(reqs, quality, rewrites):
+    lines = ["## 1. Requirements quality", "", "| Req | Problems found |", "|---|---|"]
     for r in reqs:
-        L.append(f"| {r['id']} | {'; '.join(quality[r['id']]) or 'none'} |")
+        lines.append(f"| {r['id']} | {'; '.join(quality[r['id']]) or 'none'} |")
     if rewrites:
-        L += ["", "**Suggested rewrites (LLM; an engineer must approve before changing the requirement):**", ""]
-        L += [f"- **{s['id']}**: {s['suggested_text']}" + (f" _({s['note']})_" if s.get("note") else "") for s in rewrites]
+        heading = "**Suggested rewrites (LLM; an engineer must approve before changing the requirement):**"
+        lines += ["", heading, ""]
+        for s in rewrites:
+            note = f" _({s['note']})_" if s.get("note") else ""
+            lines.append(f"- **{s['id']}**: {s['suggested_text']}" + note)
+    return lines
 
-    L += ["", "## 2. Model validation (model vs. requirement text vs. code)", ""]
-    probs = [(rid, p) for rid, ps in consistency.items() for p in ps]
-    L += [f"- **{rid}**: {p}" for rid, p in probs] or ["No inconsistencies found."]
 
-    L += ["", "## 3. Screen settings derived from the model", "", "| Setting | Value | Set by |", "|---|---|---|"]
-    for k, v in settings.items():
-        L.append(f"| {k} | {v:g} | {provenance[k]} |")
+def consistency_section(consistency):
+    lines = ["", "## 2. Model validation (model vs. requirement text vs. code)", ""]
+    probs = [f"- **{rid}**: {p}" for rid, ps in consistency.items() for p in ps]
+    return lines + (probs or ["No inconsistencies found."])
 
-    L += ["", "## 4. Verification against the screen's results", "", "| Req | Result | Detail |", "|---|---|---|"]
-    for rid, (st, det) in sorted(verification.items()):
-        L.append(f"| {rid} | {st} | {det} |")
 
-    L += ["", "## 5. Test cases", "", f"{len(tests)} accepted test case(s), saved in test_cases.json."]
+def settings_section(settings, provenance):
+    lines = ["", "## 3. Screen settings derived from the model", "",
+             "| Setting | Value | Set by |", "|---|---|---|"]
+    return lines + [f"| {k} | {v:g} | {provenance[k]} |" for k, v in settings.items()]
+
+
+def verification_section(verification):
+    lines = ["", "## 4. Verification against the screen's results", "",
+             "| Req | Result | Detail |", "|---|---|---|"]
+    return lines + [f"| {rid} | {st} | {det} |" for rid, (st, det) in sorted(verification.items())]
+
+
+def tests_section(tests, rejected):
+    lines = ["", "## 5. Test cases", "", f"{len(tests)} accepted test case(s), saved in test_cases.json."]
     if rejected:
-        L += ["", f"Rejected {len(rejected)} LLM-drafted test(s):"]
-        L += [f"- {t.get('test_id', '?')} ({t.get('requirement_id', '?')}): {t['reason']}" for t in rejected]
+        lines += ["", f"Rejected {len(rejected)} LLM-drafted test(s):"]
+        for t in rejected:
+            lines.append(f"- {t.get('test_id', '?')} ({t.get('requirement_id', '?')}): {t['reason']}")
+    return lines
 
-    L += ["", "## 6. Traceability matrix", "",
-          "| Req | Name | Model element | Satisfied by | Drives setting | Verification | Tests | Status |",
-          "|---|---|---|---|---|---|---|---|"]
+
+def matrix_section(rows):
+    lines = ["", "## 6. Traceability matrix", "",
+             "| Req | Name | Model element | Satisfied by | Drives setting | Verification | Tests | Status |",
+             "|---|---|---|---|---|---|---|---|"]
     for row in rows:
-        L.append(f"| {row['requirement']} | {row['name']} | {row['model_element'] or '-'} | {row['satisfied_by'] or '-'} "
-                 f"| {row['drives_setting'] or '-'} | {row['verification']} | {row['tests']} | **{row['status']}** |")
+        lines.append(f"| {row['requirement']} | {row['name']} | {row['model_element'] or '-'} "
+                     f"| {row['satisfied_by'] or '-'} | {row['drives_setting'] or '-'} "
+                     f"| {row['verification']} | {row['tests']} | **{row['status']}** |")
+    return lines
 
+
+def attention_section(rows, verification):
+    """A to-do item for every requirement whose status isn't OK, saying what to do about each flag."""
     gaps = [row for row in rows if row["status"] != "OK"]
-    L += ["", "## 7. What needs attention", ""]
+    lines = ["", "## 7. What needs attention", ""]
     for g in gaps:
         rid, why = g["requirement"], []
         if "INCONSISTENT" in g["status"]:
-            why.append("the model and the requirement text disagree; decide which is right, then fix the other")
+            why.append("the model and the requirement text disagree; "
+                       "decide which is right, then fix the other")
         if "FAILING" in g["status"]:
             why.append(verification[rid][1])
         if "NEEDS REWRITE" in g["status"]:
@@ -570,11 +645,10 @@ def write_report(path, reqs, quality, rewrites, consistency, settings, provenanc
             why.append("add it to the system model with a constraint the screen or a test can check")
         elif "not verified" in g["status"]:
             why.append("add an automated check or a manual test")
-        L.append(f"- **{rid} ({g['name']})**: {'; '.join(why)}.")
+        lines.append(f"- **{rid} ({g['name']})**: {'; '.join(why)}.")
     if not gaps:
-        L.append("Nothing: every requirement is modeled, verified, and tested.")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(L) + "\n")
+        lines.append("Nothing: every requirement is modeled, verified, and tested.")
+    return lines
 
 
 # ============================================================================ MAIN: THE THREAD, IN ORDER
@@ -585,10 +659,7 @@ def main():
     args = ap.parse_args()
 
     # Read both sources: the requirement words and the model's rules.
-    with open(REQ_FILE) as f:
-        reqs = json.load(f)["requirements"]
-    model = load_model()
-    print(f"Loaded {len(reqs)} requirements and {len(model)} modeled requirements")
+    reqs, model = load_inputs()
 
     # Parts 1 and 3: check the wording, and check the model against the words.
     quality = {r["id"]: check_quality(r) for r in reqs}
@@ -596,39 +667,68 @@ def main():
 
     # Part 4, the thread itself: the model's numbers become the screen's settings, and the screen runs.
     settings, provenance = derive_settings(model)
-    print("Screen settings from the model:", settings)
-    prep = w.prepare()
-    sites, stats, fits = w.run(prep, settings)
-    w.save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"],
-                   png="thread_sites.png", csv="thread_sites.csv")
+    sites, stats = run_screen(settings)
     # Part 5: check every modeled requirement against what the screen found.
     verification = verify(model, sites, provenance, req_text={r["id"]: r["text"] for r in reqs},
                           inconsistent={rid for rid, p in consistency.items() if p})
 
     # Part 6: the automatic tests, then (optionally) the LLM's drafts and rewrites.
     # Everything above is already computed, so the LLM can't change any result, only add drafts.
-    tests, rejected, rewrites = template_tests(model), [], []
-    use_llm = False
-    if not args.no_llm:
-        import llm   # importing llm loads NVIDIA_API_KEY from .env, so check for the key after this
-        use_llm = bool(os.environ.get("NVIDIA_API_KEY"))
-    if use_llm:
-        drafted, rejected = llm_tests(reqs, model, llm.chat)
-        tests += drafted
-        rewrites = llm_rewrites(reqs, quality, llm.chat)
-        print(f"LLM: {len(drafted)} test(s) accepted, {len(rejected)} rejected, {len(rewrites)} rewrite suggestion(s)")
-    else:
-        print("Skipping LLM steps (use NVIDIA_API_KEY and drop --no-llm to enable them)")
+    tests = template_tests(model)
+    drafted, rejected, rewrites = llm_steps(reqs, model, quality, use_llm=not args.no_llm)
+    tests += drafted
 
     # Part 7: the traceability matrix, the test file, and the report.
     rows = build_trace(reqs, model, quality, consistency, provenance, verification, tests)
-    with open("test_cases.json", "w") as f:
-        json.dump({"tests": tests, "rejected": rejected}, f, indent=2)
-    import pandas as pd
-    pd.DataFrame(rows).to_csv("traceability.csv", index=False)
+    save_outputs(tests, rejected, rows)
     write_report("thread_report.md", reqs, quality, rewrites, consistency, settings, provenance, stats,
                  verification, tests, rejected, rows)
     print("Saved thread_report.md, traceability.csv, test_cases.json, thread_sites.png, thread_sites.csv")
+
+
+def load_inputs():
+    """The requirement words (requirements.json) and the model's rules (the .sysml file)."""
+    with open(REQ_FILE) as f:
+        reqs = json.load(f)["requirements"]
+    model = load_model()
+    print(f"Loaded {len(reqs)} requirements and {len(model)} modeled requirements")
+    return reqs, model
+
+
+def run_screen(settings):
+    """Run the GIS screen with the model's settings and save its map and table."""
+    print("Screen settings from the model:", settings)
+    prep = w.prepare()
+    sites, stats, fits = w.run(prep, settings)
+    w.save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"],
+                   png="thread_sites.png", csv="thread_sites.csv")
+    return sites, stats
+
+
+def llm_steps(reqs, model, quality, use_llm):
+    """
+    The optional LLM part: drafted tests (checked by the harness) and rewrite suggestions.
+    Returns (accepted drafts, rejected drafts, rewrites), all empty when the LLM is off or has no key.
+    """
+    if use_llm:
+        import llm   # importing llm loads NVIDIA_API_KEY from .env, so check for the key after this
+        use_llm = bool(os.environ.get("NVIDIA_API_KEY"))
+    if not use_llm:
+        print("Skipping LLM steps (use NVIDIA_API_KEY and drop --no-llm to enable them)")
+        return [], [], []
+    drafted, rejected = llm_tests(reqs, model, llm.chat)
+    rewrites = llm_rewrites(reqs, quality, llm.chat)
+    print(f"LLM: {len(drafted)} test(s) accepted, {len(rejected)} rejected, "
+          f"{len(rewrites)} rewrite suggestion(s)")
+    return drafted, rejected, rewrites
+
+
+def save_outputs(tests, rejected, rows):
+    """Save the test cases and the traceability matrix (the report is written separately)."""
+    import pandas as pd
+    with open("test_cases.json", "w") as f:
+        json.dump({"tests": tests, "rejected": rejected}, f, indent=2)
+    pd.DataFrame(rows).to_csv("traceability.csv", index=False)
 
 
 if __name__ == "__main__":

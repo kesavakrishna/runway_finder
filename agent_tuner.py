@@ -4,7 +4,8 @@ A small AI agent that tunes the airstrip screen toward a goal written in plain E
 
 WHAT MAKES IT AN "AGENT"
   site_report.py makes ONE call: data in, report out. Here the model works in a LOOP:
-      decide (pick settings) -> act (the code runs the real analysis) -> observe (read the results) -> decide again
+      decide (pick settings) -> act (the code runs the real analysis) -> observe (read the results)
+      -> decide again
   The model never runs anything or computes any results itself. It only chooses what to try next.
   It tunes the SETTINGS (the knobs); the data itself (maps, turbines) never changes.
 
@@ -73,6 +74,10 @@ import windrunner_strip_finder as w
 DEFAULT_GOAL = ("Find at least 6 distinct candidate sites. Every site should have an average slope under "
                 "1.0% and an end-to-end grade under 1.0%. Prefer sites closer to the turbines. "
                 "Never accept a slope limit above 2.0%.")
+DEFAULT_ROUNDS = 6           # trials the agent may propose after the baseline
+EXPLORE_TEMPERATURE = 0.4    # a little randomness while proposing trials, so it explores
+PICK_TEMPERATURE = 0.1       # low randomness for the final pick: we want a careful answer
+SITES_SHOWN = 3              # how many of each trial's top sites the model gets to read
 
 # The widest range worth trying for each setting: the screen's own sensible limits. Only these 4
 # settings can be changed; top_n and strip_length_m are not the agent's to touch.
@@ -125,7 +130,8 @@ def requirement_limits(bounds=BOUNDS, model=None):
     falls outside BOUNDS entirely, the requirement wins.
     """
     model = model if model is not None else dt.load_model()
-    req_values, provenance = dt.derive_settings(model)   # e.g. {"min_turbine_clearance_m": 1000}, {...: "REQ-005"}
+    # e.g. {"min_turbine_clearance_m": 1000} and {"min_turbine_clearance_m": "REQ-005"}
+    req_values, provenance = dt.derive_settings(model)
     limits, sources = dict(bounds), {}
     for key, (lo, hi) in bounds.items():
         rid = provenance.get(key)
@@ -145,10 +151,11 @@ def requirement_limits(bounds=BOUNDS, model=None):
 
 def system_prompt(limits, sources):
     """The system message with each setting's real range, and the requirement behind it, filled in."""
-    ranges = "\n".join(
-        f"- {k} ({lo:g} to {hi:g}): {SETTING_HELP[k]}" + (f" Limit set by requirement {sources[k]}." if k in sources else "")
-        for k, (lo, hi) in limits.items())
-    return SYSTEM.replace("{ranges}", ranges)
+    lines = []
+    for k, (lo, hi) in limits.items():
+        req = f" Limit set by requirement {sources[k]}." if k in sources else ""
+        lines.append(f"- {k} ({lo:g} to {hi:g}): {SETTING_HELP[k]}" + req)
+    return SYSTEM.replace("{ranges}", "\n".join(lines))
 
 
 def parse_json(text):
@@ -195,7 +202,7 @@ def clamp_settings(proposed, current, limits=BOUNDS):
 def summarize_trial(i, stats, sites):
     """
     One line of plain facts about a trial, for the model to read: its settings, the summary
-    numbers, and the top 3 sites. This is ALL the model learns about each trial, so what's
+    numbers, and the top few sites. This is ALL the model learns about each trial, so what's
     included here decides what it can reason about.
     """
     s = {k: stats["settings"][k] for k in BOUNDS}
@@ -204,12 +211,12 @@ def summarize_trial(i, stats, sites):
     res = {k: stats[k] for k in keys if k in stats}      # some keys are missing when a trial finds no sites
     top = [{"rank": x["rank"], "mean_slope_pct": x["mean_slope_pct"],
             "end_to_end_grade_pct": x["end_to_end_grade_pct"], "nearest_turbine_m": x["nearest_turbine_m"]}
-           for x in sites[:3]]
+           for x in sites[:SITES_SHOWN]]
     return f"Trial {i}: settings={json.dumps(s)} results={json.dumps(res)} top_sites={json.dumps(top)}"
 
 
 # ============================================================================= THE AGENT LOOP
-def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat, limits=None, sources=None):
+def tune(prep, goal=DEFAULT_GOAL, rounds=DEFAULT_ROUNDS, chat=llm.chat, limits=None, sources=None):
     """
     Run the agent: a baseline trial, then `rounds` rounds of propose -> check -> run, then a final pick.
     prep is the loaded data from windrunner_strip_finder.prepare(), loaded once and reused by every trial.
@@ -224,121 +231,185 @@ def tune(prep, goal=DEFAULT_GOAL, rounds=6, chat=llm.chat, limits=None, sources=
         limits, sources = requirement_limits()
     sources = sources or {}
     trials = []
-
-    def do_trial(settings, reasoning):
-        """Run the REAL analysis with these settings and record everything about the result."""
-        sites, stats, fits = w.run(prep, settings)
-        trials.append({"trial": len(trials), "reasoning": reasoning, "settings": stats["settings"],
-                       "stats": stats, "sites": sites})
-        print(summarize_trial(len(trials) - 1, stats, sites))
-
     # The baseline uses the screen's defaults, moved inside the limits if a requirement has changed.
     defaults = {k: w.DEFAULT_SETTINGS[k] for k in limits}
     baseline, moved = clamp_settings(defaults, defaults, limits)
-    do_trial(baseline, "baseline: default settings" + (" (moved inside the requirement limits)" if moved else ""))
+    note = " (moved inside the requirement limits)" if moved else ""
+    run_trial(prep, trials, baseline, "baseline: default settings" + note)
     # The conversation so far. The model has no memory between calls, so the whole list is sent
     # every round; it grows by a question and an answer each time.
     messages = [{"role": "system", "content": system_prompt(limits, sources)}]
     for _ in range(rounds):
         # 1. Show the model the goal and every trial so far, and ask for the next settings.
-        history = "\n".join(summarize_trial(t["trial"], t["stats"], t["sites"]) for t in trials)
-        messages.append({"role": "user", "content": f"Goal: {goal}\n\nTrials so far:\n{history}\n\nPropose the next trial."})
-        reply = chat(messages, temperature=0.4)          # a little randomness, so it explores
+        ask = f"Goal: {goal}\n\nTrials so far:\n{trial_history(trials)}\n\nPropose the next trial."
+        messages.append({"role": "user", "content": ask})
+        reply = chat(messages, temperature=EXPLORE_TEMPERATURE)
         messages.append({"role": "assistant", "content": reply})
-        # 2. Guardrail: the reply must be JSON with a "settings" part. If not, tell the model and
-        #    move on. That round is used up, so a model that keeps failing simply runs fewer trials.
-        data = parse_json(reply)
-        if not data or "settings" not in data:
-            messages.append({"role": "user", "content": "That was not valid JSON in the required shape. Try again."})
-            print("Agent reply was not valid JSON; asking again next round.")
-            continue
-        # 3. Guardrail: force the proposed settings into the ranges the requirements allow.
-        current = {k: trials[-1]["settings"][k] for k in BOUNDS}
-        settings, notes = clamp_settings(data["settings"], current, limits)
-        if notes:
-            print("Guardrails:", "; ".join(notes))
-        # 4. Guardrail: reject a repeat of any earlier trial (it would waste a round on known results).
-        if any(all(t["settings"][k] == settings[k] for k in BOUNDS) for t in trials):
-            messages.append({"role": "user", "content": "Those exact settings were already tried. Change something."})
-            print("Agent repeated an earlier trial; skipped.")
+        # 2-4. The guardrails. If the proposal fails one, tell the model why and move on.
+        settings, reasoning, complaint = check_proposal(reply, trials, limits)
+        if complaint:
+            messages.append({"role": "user", "content": complaint})
             continue
         # 5. Act: run the real analysis with the checked settings.
-        do_trial(settings, str(data.get("reasoning", "")))
+        run_trial(prep, trials, settings, reasoning)
+    return trials, final_pick(messages, trials, goal, chat)
 
-    # FINAL PICK: show every trial and ask the model which one best meets the goal.
-    history = "\n".join(summarize_trial(t["trial"], t["stats"], t["sites"]) for t in trials)
+
+def run_trial(prep, trials, settings, reasoning):
+    """Run the REAL analysis with these settings and add everything about the result to `trials`."""
+    sites, stats, fits = w.run(prep, settings)
+    trials.append({"trial": len(trials), "reasoning": reasoning, "settings": stats["settings"],
+                   "stats": stats, "sites": sites})
+    print(summarize_trial(len(trials) - 1, stats, sites))
+
+
+def trial_history(trials):
+    """Every trial so far, one summary line each: what the model reads before each decision."""
+    return "\n".join(summarize_trial(t["trial"], t["stats"], t["sites"]) for t in trials)
+
+
+def check_proposal(reply, trials, limits):
+    """
+    The guardrails on one proposal. Returns (settings, reasoning, complaint): when complaint isn't
+    None, the round is used up and the complaint is what the model is told.
+    """
+    # Format: the reply must be JSON with a "settings" part. A round lost this way is not retried,
+    # so a model that keeps failing simply runs fewer trials.
+    data = parse_json(reply)
+    if not data or "settings" not in data:
+        print("Agent reply was not valid JSON; asking again next round.")
+        return None, None, "That was not valid JSON in the required shape. Try again."
+    # Ranges: force the proposed settings into the ranges the requirements allow.
+    current = {k: trials[-1]["settings"][k] for k in BOUNDS}
+    settings, notes = clamp_settings(data["settings"], current, limits)
+    if notes:
+        print("Guardrails:", "; ".join(notes))
+    # Repeats: reject a repeat of any earlier trial (it would waste a round on known results).
+    is_repeat = any(all(t["settings"][k] == settings[k] for k in BOUNDS) for t in trials)
+    if is_repeat:
+        print("Agent repeated an earlier trial; skipped.")
+        return None, None, "Those exact settings were already tried. Change something."
+    return settings, str(data.get("reasoning", "")), None
+
+
+def final_pick(messages, trials, goal, chat):
+    """Show the model every trial, ask which one best meets the goal, and check its answer."""
     messages.append({"role": "user", "content": (
-        f"Goal: {goal}\n\nAll trials:\n{history}\n\nPick the single best trial for the goal. Reply with ONLY "
-        'JSON: {"best_trial": <number>, "why": "<2-4 sentences citing the trial results>"}')})
-    final = parse_json(chat(messages, temperature=0.1)) or {}   # low randomness: we want a careful answer
+        f"Goal: {goal}\n\nAll trials:\n{trial_history(trials)}\n\nPick the single best trial for the goal. "
+        'Reply with ONLY JSON: {"best_trial": <number>, "why": "<2-4 sentences citing the trial results>"}')})
+    final = parse_json(chat(messages, temperature=PICK_TEMPERATURE)) or {}
     best = final.get("best_trial")
     # Guardrail: the pick must be a whole number naming a real trial. Otherwise fall back to a simple
     # rule (the trial with the most sites) rather than trusting a made-up answer.
-    if not isinstance(best, int) or not 0 <= best < len(trials):
+    is_real_trial = isinstance(best, int) and 0 <= best < len(trials)
+    if not is_real_trial:
         print("Agent's final pick was invalid; falling back to the trial with the most sites.")
         best = max(range(len(trials)), key=lambda i: trials[i]["stats"]["n_sites"])
         final = {"best_trial": best, "why": "Fallback: harness picked the trial with the most sites."}
-    return trials, final
+    return final
 
 
 def main():
-    """Load the data once, run the agent, then save the full log, a summary table, and the best trial's map."""
-    # Command-line options: --goal "..." and --rounds N (defaults: DEFAULT_GOAL and 6 rounds).
+    """Load the data once, run the agent, then save the full log, a summary, and the best trial's map."""
+    # Command-line options: --goal "..." and --rounds N (defaults: DEFAULT_GOAL and DEFAULT_ROUNDS).
     ap = argparse.ArgumentParser()
     ap.add_argument("--goal", default=DEFAULT_GOAL)
-    ap.add_argument("--rounds", type=int, default=6)
+    ap.add_argument("--rounds", type=int, default=DEFAULT_ROUNDS)
     args = ap.parse_args()
 
     prep = w.prepare()                   # the slow part, once; every trial reuses it
     model = dt.load_model()              # the system model: source of the limits and of the final check
     limits, sources = requirement_limits(model=model)
-    print("Allowed ranges:", ", ".join(f"{k} {lo:g}-{hi:g}" + (f" ({sources[k].split()[0]})" if k in sources else "")
-                                       for k, (lo, hi) in limits.items()))
+    print_limits(limits, sources)
     trials, final = tune(prep, args.goal, args.rounds, limits=limits, sources=sources)
     best = trials[final["best_trial"]]
     # The harness's last check: does the picked trial meet every modeled requirement? The digital
     # thread does the checking, so the agent is held to exactly the rules the thread verifies.
     check = dt.check_run(model, best["settings"], best["sites"])
 
-    # The full audit log: the goal, the model, the limits, every trial's settings, reasoning, stats
-    # and sites, and the requirements check. default=float converts numpy numbers, which json can't
-    # write on its own.
+    write_trace(args.goal, limits, sources, final, check, trials)
+    write_summary(args.goal, limits, sources, trials, final, check, model)
+    save_best_map(prep, best)
+    print("Saved agent_trace.json, agent_summary.md, agent_best_sites.png, agent_best_sites.csv")
+
+
+def print_limits(limits, sources):
+    """One line for the person watching: each setting's allowed range and the requirement behind it."""
+    parts = []
+    for k, (lo, hi) in limits.items():
+        req = f" ({sources[k].split()[0]})" if k in sources else ""
+        parts.append(f"{k} {lo:g}-{hi:g}" + req)
+    print("Allowed ranges:", ", ".join(parts))
+
+
+def write_trace(goal, limits, sources, final, check, trials):
+    """
+    The full audit log: the goal, the model, the limits, every trial's settings, reasoning, stats
+    and sites, and the requirements check. default=float converts numpy numbers, which json can't
+    write on its own.
+    """
+    check_rows = {rid: {"status": s, "detail": d} for rid, (s, d) in check.items()}
     with open("agent_trace.json", "w") as f:
-        json.dump({"goal": args.goal, "model": llm.DEFAULT_MODEL, "limits": limits, "limit_sources": sources,
-                   "final": final,
-                   "requirements_check": {rid: {"status": s, "detail": d} for rid, (s, d) in check.items()},
-                   "trials": trials}, f, indent=2, default=float)
-    # A readable summary: the allowed ranges, one table row per trial, the agent's pick and its
-    # reason, then the requirements check of the pick.
-    lines = [f"# Agent tuning summary\n\n**Goal:** {args.goal}\n\n**Model:** {llm.DEFAULT_MODEL}\n",
-             f"**Allowed ranges** (narrowed by the requirements in `{dt.MODEL_FILE}`):\n",
-             "| Setting | Allowed range | Set by |", "|---|---|---|"]
-    lines += [f"| {k} | {lo:g} to {hi:g} | {sources.get(k, 'no requirement; screen limit')} |"
-              for k, (lo, hi) in limits.items()]
-    lines += ["",
-              "| Trial | Slope limit % | Separation m | Max dist m | Clearance m | Sites | Worst slope % | Agent's reasoning |",
-              "|---|---|---|---|---|---|---|---|"]
-    for t in trials:
-        s, st = t["settings"], t["stats"]
-        lines.append(f'| {t["trial"]} | {s["max_slope_pct"]} | {s["min_separation_m"]:.0f} | '
-                     f'{s["max_dist_to_turbine_m"]:.0f} | {s["min_turbine_clearance_m"]:.0f} | {st["n_sites"]} | '
-                     f'{st.get("worst_mean_slope_pct", "-")} | {t["reasoning"]} |')
+        json.dump({"goal": goal, "model": llm.DEFAULT_MODEL, "limits": limits, "limit_sources": sources,
+                   "final": final, "requirements_check": check_rows, "trials": trials},
+                  f, indent=2, default=float)
+
+
+def write_summary(goal, limits, sources, trials, final, check, model):
+    """
+    A readable summary: the allowed ranges, one table row per trial, the agent's pick and its
+    reason, then the requirements check of the pick.
+    """
+    lines = [f"# Agent tuning summary\n\n**Goal:** {goal}\n\n**Model:** {llm.DEFAULT_MODEL}\n"]
+    lines += ranges_table(limits, sources)
+    lines += trials_table(trials)
     lines.append(f'\n**Agent\'s pick:** trial {final["best_trial"]}. {final.get("why", "")}\n')
-    failed = [rid for rid, (status, _) in check.items() if status == "FAIL"]
-    lines += [f"**Requirements check of the pick** (by the digital thread, against `{dt.MODEL_FILE}`): "
-              + (f"**fails {', '.join(failed)}.**" if failed else "no modeled requirement fails.") + "\n",
-              "| Requirement | Rule | Result | Detail |", "|---|---|---|---|"]
-    lines += [f"| {rid} | `{model[rid]['expr']}` | {status} | {detail} |" for rid, (status, detail) in check.items()]
+    lines += check_table(check, model)
     lines.append("")
     with open("agent_summary.md", "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
-    # Save the chosen trial's map and table. The trial records don't keep the large "fits" grid
-    # (the light orange on the map), so the analysis is run once more with the best settings to get it.
-    # Note: this does not write run_settings.json, so site_report.py still describes step 1's run.
-    w.save_outputs(prep["dem"], w.run(prep, best["settings"])[2], best["sites"], prep["xs"], prep["ys"],
+
+def ranges_table(limits, sources):
+    lines = [f"**Allowed ranges** (narrowed by the requirements in `{dt.MODEL_FILE}`):\n",
+             "| Setting | Allowed range | Set by |", "|---|---|---|"]
+    return lines + [f"| {k} | {lo:g} to {hi:g} | {sources.get(k, 'no requirement; screen limit')} |"
+                    for k, (lo, hi) in limits.items()]
+
+
+def trials_table(trials):
+    lines = ["",
+             "| Trial | Slope limit % | Separation m | Max dist m | Clearance m | Sites | Worst slope % "
+             "| Agent's reasoning |",
+             "|---|---|---|---|---|---|---|---|"]
+    for t in trials:
+        s, st = t["settings"], t["stats"]
+        lines.append(f'| {t["trial"]} | {s["max_slope_pct"]} | {s["min_separation_m"]:.0f} | '
+                     f'{s["max_dist_to_turbine_m"]:.0f} | {s["min_turbine_clearance_m"]:.0f} | '
+                     f'{st["n_sites"]} | {st.get("worst_mean_slope_pct", "-")} | {t["reasoning"]} |')
+    return lines
+
+
+def check_table(check, model):
+    failed = [rid for rid, (status, _) in check.items() if status == "FAIL"]
+    verdict = f"**fails {', '.join(failed)}.**" if failed else "no modeled requirement fails."
+    lines = [f"**Requirements check of the pick** (by the digital thread, against `{dt.MODEL_FILE}`): "
+             + verdict + "\n",
+             "| Requirement | Rule | Result | Detail |", "|---|---|---|---|"]
+    for rid, (status, detail) in check.items():
+        lines.append(f"| {rid} | `{model[rid]['expr']}` | {status} | {detail} |")
+    return lines
+
+
+def save_best_map(prep, best):
+    """
+    Save the chosen trial's map and table. The trial records don't keep the large "fits" grid
+    (the light orange on the map), so the analysis is run once more with the best settings to get it.
+    Note: this does not write run_settings.json, so site_report.py still describes step 1's run.
+    """
+    fits = w.run(prep, best["settings"])[2]
+    w.save_outputs(prep["dem"], fits, best["sites"], prep["xs"], prep["ys"],
                    prep["turbines"], png="agent_best_sites.png", csv="agent_best_sites.csv")
-    print("Saved agent_trace.json, agent_summary.md, agent_best_sites.png, agent_best_sites.csv")
 
 
 if __name__ == "__main__":

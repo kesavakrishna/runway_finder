@@ -1,0 +1,229 @@
+"""
+Validation: check the screen against the real world.
+(Run after windrunner_strip_finder.py. It doesn't need the LLM.)
+
+CHECK 1: DOES THE SCREEN ACCEPT REAL RUNWAYS?
+  A real airstrip on the eastern Colorado plains is a place someone already judged flat and open
+  enough for a runway, so the screen's rules should accept it. For each real runway whose two ends
+  are known (from OurAirports, a free, volunteer-maintained airport database), we load the same
+  30 m elevation and land-cover data around it and apply the screen's own rules. The question:
+  would the screen fit a strip of that length, pointing the same way, within 150 m of where the
+  runway really is? A "no" means the screen is stricter than reality, and the report says why:
+  too steep, or the land-cover map calls the ground something unbuildable.
+
+LIMITS
+  - It's a small sample (a few dozen runways), and OurAirports' coordinates can be off. Runways
+    whose end coordinates disagree with their listed length are left out of the score and listed.
+  - Real runways have been graded flat, so passing here is necessary, not sufficient: it shows the
+    screen doesn't reject good ground, not that everything it accepts is good.
+  - The turbine and approach rules aren't tested here: real airports weren't built near turbines.
+
+Outputs: validation_report.md, validation_runways.csv   (downloads are cached in validation_cache/)
+Run:
+  python validate.py
+"""
+
+import os
+
+import numpy as np
+
+import windrunner_strip_finder as w
+
+OURAIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/"
+CACHE_DIR = "validation_cache"
+REGION = "US-CO"
+WEST_EDGE_LON = -104.3      # east of here is the high plains: the same kind of land as the study area
+SKIP_TYPES = ("heliport", "closed", "seaplane_base", "balloonport")
+FT_TO_M = 0.3048
+MIN_RUNWAY_M = 450          # shorter strips are only a few 30 m squares long, too few to test fairly
+LENGTH_MISMATCH = 0.25      # leave out runways whose ends are >25% off their listed length (bad coordinates)
+NEARBY_M = 150              # the screen "finds" a runway if a strip fits within this distance of its center
+CHIP_MARGIN_M = 1000        # ground loaded around each runway beyond its ends (must beat the screen's edge band)
+
+# ESA WorldCover land-cover codes, in words, for the report.
+LANDCOVER_NAMES = {10: "trees", 20: "shrubland", 30: "grassland", 40: "cropland", 50: "built-up",
+                   60: "bare", 70: "snow/ice", 80: "water", 90: "wetland", 95: "mangroves",
+                   100: "moss/lichen"}
+PAVED_PREFIXES = ("ASP", "CON", "BIT", "PEM", "PAV")
+
+
+# ============================================================================= THE REAL RUNWAYS
+def cached_download(name):
+    """Path to one OurAirports CSV, downloaded the first time and reused after that."""
+    path = os.path.join(CACHE_DIR, name)
+    if not os.path.exists(path):
+        import requests
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        r = requests.get(OURAIRPORTS_URL + name, timeout=w.API_TIMEOUT_S)
+        r.raise_for_status()
+        with open(path, "wb") as f:
+            f.write(r.content)
+    return path
+
+
+def load_runways():
+    """Open runways on the eastern Colorado plains with both end coordinates known."""
+    import pandas as pd
+    airports = pd.read_csv(cached_download("airports.csv"), low_memory=False)
+    runways = pd.read_csv(cached_download("runways.csv"), low_memory=False)
+    in_region = (airports.iso_region == REGION) & (airports.longitude_deg > WEST_EDGE_LON)
+    airports = airports[in_region & ~airports.type.isin(SKIP_TYPES)]
+    df = runways.merge(airports[["ident", "name"]], left_on="airport_ident", right_on="ident")
+    ends = ["le_latitude_deg", "le_longitude_deg", "he_latitude_deg", "he_longitude_deg"]
+    long_enough = df.length_ft * FT_TO_M >= MIN_RUNWAY_M
+    df = df[(df.closed == 0) & df[ends].notna().all(axis=1) & long_enough]
+    return df.reset_index(drop=True)
+
+
+def surface_group(surface):
+    """'paved' or 'unpaved' (turf, dirt, gravel...). The unpaved ones are most like WindRunner's strip."""
+    if not isinstance(surface, str):
+        return "unknown"
+    return "paved" if surface.upper().startswith(PAVED_PREFIXES) else "unpaved"
+
+
+def runway_geometry(row, to_utm):
+    """
+    Center (UTM meters), direction arrow u (1 m long, map east/north), and length measured
+    from the two end coordinates.
+    """
+    x1, y1 = to_utm.transform(row.le_longitude_deg, row.le_latitude_deg)
+    x2, y2 = to_utm.transform(row.he_longitude_deg, row.he_latitude_deg)
+    along = np.array([x2 - x1, y2 - y1])
+    measured = float(np.hypot(*along))
+    return (x1 + x2) / 2, (y1 + y2) / 2, along / measured, measured
+
+
+def grid_angle(u):
+    """
+    The screen's angle for map direction u. The screen measures angles on the grid, where rows go
+    DOWN, so a grid angle a points along (cos a, -sin a) on the map (see w.runway_ends()).
+    """
+    return float(np.degrees(np.arctan2(-u[1], u[0])) % 180)
+
+
+def load_chip(name, cx, cy, half_m, to_lonlat):
+    """Elevation and land cover in a square around (cx, cy), cached per runway."""
+    path = os.path.join(CACHE_DIR, f"chip_{name}.npz")
+    if os.path.exists(path):
+        z = np.load(path)
+        return z["dem"], z["landcover"], z["xs"], z["ys"]
+    lons, lats = to_lonlat.transform([cx - half_m, cx + half_m], [cy - half_m, cy + half_m])
+    dem, landcover, xs, ys = w.load_layers(bbox=[min(lons), min(lats), max(lons), max(lats)])
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    np.savez_compressed(path, dem=dem, landcover=landcover, xs=xs, ys=ys)
+    return dem, landcover, xs, ys
+
+
+# ============================================================================= SCORING ONE RUNWAY
+def footprint_mask(xs, ys, cx, cy, u, length_m, width_m=w.STRIP_WIDTH_M):
+    """True for every 30 m square whose center lies inside the runway rectangle."""
+    gx, gy = np.meshgrid(xs - cx, ys - cy)
+    along = gx * u[0] + gy * u[1]
+    across = -gx * u[1] + gy * u[0]
+    return (np.abs(along) <= length_m / 2) & (np.abs(across) <= width_m / 2)
+
+
+def score_runway(dem, landcover, xs, ys, cx, cy, u, length_m):
+    """
+    Apply the screen's rules to one real runway. Returns a dict:
+      found         the screen fits a strip this long, this direction, within NEARBY_M of the center
+      max_slope_pct the steepest square under the real runway (the slope limit it would need)
+      steep_share   share of squares under it steeper than the screen allows
+      bad_cover     share of squares under it with unbuildable land cover, and the most common one
+    """
+    slope = w.slope_percent(dem)
+    suitable = w.suitable_mask(slope, landcover)
+    fits, _, _ = w.find_strips(suitable, slope, length_m=length_m, angles=[grid_angle(u)])
+    gx, gy = np.meshgrid(xs - cx, ys - cy)
+    near_center = np.hypot(gx, gy) <= NEARBY_M
+    under = footprint_mask(xs, ys, cx, cy, u, length_m)
+    bad_cover = under & ~np.isin(landcover, w.SUITABLE_LANDCOVER)
+    worst_cover = ""
+    if bad_cover.any():
+        codes, counts = np.unique(landcover[bad_cover], return_counts=True)
+        worst_cover = LANDCOVER_NAMES.get(int(codes[np.argmax(counts)]), "unknown")
+    return {"found": bool((fits & near_center).any()),
+            "max_slope_pct": round(float(np.nanmax(slope[under])), 2),
+            "steep_share": round(float((slope[under] > w.MAX_SLOPE_PCT).mean()), 3),
+            "bad_cover_share": round(float(bad_cover.sum() / under.sum()), 3),
+            "worst_cover": worst_cover}
+
+
+def why_rejected(score):
+    """Plain-English reasons the screen rejected a real runway ('' if it was accepted)."""
+    if score["found"]:
+        return ""
+    reasons = []
+    if score["steep_share"] > 0:
+        reasons.append(f"too steep ({score['steep_share']:.0%} of squares over {w.MAX_SLOPE_PCT:g}%, "
+                       f"steepest {score['max_slope_pct']:g}%)")
+    if score["bad_cover_share"] > 0:
+        reasons.append(f"land cover ({score['bad_cover_share']:.0%} {score['worst_cover']})")
+    return "; ".join(reasons) or "fits only off-center (position or pixel edge effects)"
+
+
+def check_runway(row, to_utm, to_lonlat):
+    """Everything about one real runway: where it is, how the screen scored it, and why."""
+    cx, cy, u, measured = runway_geometry(row, to_utm)
+    listed = float(row.length_ft) * FT_TO_M
+    base = {"airport": row.airport_ident, "name": row["name"], "runway": f"{row.le_ident}/{row.he_ident}",
+            "surface": row.surface, "group": surface_group(row.surface), "length_m": round(listed),
+            "measured_m": round(measured)}
+    if abs(measured - listed) > LENGTH_MISMATCH * listed:
+        return {**base, "tested": False}
+    half_m = listed / 2 + CHIP_MARGIN_M
+    dem, landcover, xs, ys = load_chip(f"{row.airport_ident}_{row.le_ident}", cx, cy, half_m, to_lonlat)
+    score = score_runway(dem, landcover, xs, ys, cx, cy, u, listed)
+    return {**base, "tested": True, **score, "why": why_rejected(score)}
+
+
+# ============================================================================= REPORT
+def acceptance_line(rows, label):
+    found = sum(r["found"] for r in rows)
+    share = f" ({found / len(rows):.0%})" if rows else ""
+    return f"- {label}: {found} of {len(rows)} accepted{share}"
+
+
+def write_report(results, path="validation_report.md"):
+    """Check 1's score, the reasons for every rejection, and the runways left out."""
+    tested = [r for r in results if r["tested"]]
+    left_out = [r for r in results if not r["tested"]]
+    lines = ["# Validation: the screen against real runways", "",
+             "Real runways on the eastern Colorado plains (OurAirports), checked with the screen's own "
+             f"rules: would it fit a strip of the same length and direction within {NEARBY_M} m of each one?",
+             "", "## Score", "",
+             acceptance_line(tested, "All runways"),
+             acceptance_line([r for r in tested if r["group"] == "unpaved"], "Unpaved (turf, dirt, gravel)"),
+             acceptance_line([r for r in tested if r["group"] == "paved"], "Paved"),
+             "", "## Every runway tested", "",
+             "| Airport | Runway | Surface | Length m | Accepted | Steepest square % | Why rejected |",
+             "|---|---|---|---|---|---|---|"]
+    for r in sorted(tested, key=lambda r: (r["found"], r["airport"])):
+        lines.append(f"| {r['airport']} {r['name']} | {r['runway']} | {r['surface']} | {r['length_m']} | "
+                     f"{'yes' if r['found'] else '**no**'} | {r['max_slope_pct']} | {r['why'] or '-'} |")
+    lines += ["", f"## Left out ({len(left_out)}): end coordinates disagree with the listed length", ""]
+    lines += [f"- {r['airport']} {r['runway']}: listed {r['length_m']} m, ends are {r['measured_m']} m apart"
+              for r in left_out] or ["None."]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def main():
+    import pandas as pd
+    from pyproj import Transformer
+    to_utm = Transformer.from_crs("EPSG:4326", w.UTM_CRS, always_xy=True)
+    to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+    runways = load_runways()
+    print(f"Checking {len(runways)} real runways")
+    results = []
+    for _, row in runways.iterrows():
+        results.append(check_runway(row, to_utm, to_lonlat))
+        print(results[-1])
+    pd.DataFrame(results).to_csv("validation_runways.csv", index=False)
+    write_report(results)
+    print("Saved validation_report.md, validation_runways.csv")
+
+
+if __name__ == "__main__":
+    main()

@@ -28,7 +28,7 @@ class App(unittest.TestCase):
 
     def test_the_app_loads_with_every_requirement_checked(self):
         self.assertFalse(self.app.exception)
-        self.assertEqual(len(self.panel()), 8)                       # the 8 modeled requirements
+        self.assertEqual(len(self.panel()), 9)                       # the 9 modeled requirements
         self.assertTrue(all("FAIL" not in line for line in self.panel()))   # the defaults break nothing
 
     def test_dragging_clearance_below_1000_m_fails_req_005(self):

@@ -36,10 +36,10 @@ with open(os.path.join(ROOT, dt.MODEL_FILE)) as f:
 REQ = {r["id"]: r for r in REQS}
 
 
-def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830):
+def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830, wind_pct=98.0):
     """A hand-made site with just the fields verification looks at. Defaults are a 'good' site."""
     return {"strip_length_m": length, "end_to_end_grade_pct": grade, "part77_penetrations": penetrations,
-            "nearest_turbine_m": turbine_m}
+            "nearest_turbine_m": turbine_m, "wind_coverage_pct": wind_pct}
 
 
 def fake_chat(tests):
@@ -54,8 +54,8 @@ class ParseModel(unittest.TestCase):
         """Runs before EACH test in this class, so every test starts from a freshly parsed model."""
         self.model = dt.parse_model(MODEL_TEXT)
 
-    def test_reads_the_eight_modeled_requirements(self):
-        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-011"])
+    def test_reads_the_nine_modeled_requirements(self):
+        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-010", "REQ-011"])
 
     def test_reads_constraints(self):
         self.assertEqual(self.model["REQ-001"]["constraint"], {"attr": "strip.lengthM", "op": ">=", "value": 1830.0})
@@ -81,7 +81,7 @@ class PlantedMistakes(unittest.TestCase):
 
     def test_req_008_to_010_are_not_modeled(self):
         model = dt.parse_model(MODEL_TEXT)
-        self.assertEqual([r["id"] for r in REQS if r["id"] not in model], ["REQ-008", "REQ-009", "REQ-010"])
+        self.assertEqual([r["id"] for r in REQS if r["id"] not in model], ["REQ-008", "REQ-009"])
 
 
 class ModelDrivesSettings(unittest.TestCase):
@@ -140,7 +140,11 @@ class Verification(unittest.TestCase):
         self.assertEqual(status["REQ-003"], "INCONSISTENT")
         self.assertEqual(status["REQ-006"], "FAILING")
         self.assertEqual(status["REQ-008"], "NEEDS REWRITE; GAP: not in model")
-        self.assertEqual(status["REQ-010"], "GAP: not in model")
+        self.assertEqual(status["REQ-010"], "OK")              # modeled and verified since wind.py
+
+    def test_a_site_badly_aligned_with_the_wind_fails_req_010(self):
+        v = dt.verify(self.model, [site(), site(wind_pct=93.0)], self.provenance)
+        self.assertEqual(v["REQ-010"], ("FAIL", "1/2 sites meet strip.windCoveragePct >= 95"))
 
 
 class CheckAnyRun(unittest.TestCase):
@@ -229,7 +233,8 @@ class LlmUnreachable(unittest.TestCase):
         def no_network(*args, **kwargs):
             raise NetworkDown()
         fake_llm = types.SimpleNamespace(chat=no_network)
-        with mock.patch.dict(sys.modules, {"llm": fake_llm}),                 mock.patch.dict(os.environ, {"NVIDIA_API_KEY": "test-key"}):
+        no_key_needed = {"NVIDIA_API_KEY": "test-key"}
+        with mock.patch.dict(sys.modules, {"llm": fake_llm}), mock.patch.dict(os.environ, no_key_needed):
             result = dt.llm_steps(REQS, dt.parse_model(MODEL_TEXT), {r["id"]: [] for r in REQS}, use_llm=True)
         self.assertEqual(result, ([], [], []))
 

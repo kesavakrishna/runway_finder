@@ -38,7 +38,7 @@
      "text": "The airstrip surface shall be suitable for WindRunner operations.",
      "source": "Aircraft operations", "type": "performance"},
     {"id": "REQ-010", "name": "Wind alignment",
-     "text": "The airstrip shall be oriented so that crosswind components remain within aircraft limits for at least 95% of the time.",
+     "text": "The airstrip shall be oriented so that the crosswind component is 20 knots or less for at least 95% of the time.",
      "source": "Aircraft operations", "type": "performance"},
     {"id": "REQ-011", "name": "Rough area allowance",
      "text": "No more than 5% of the airstrip's area shall have a local grade above 1.5%.",

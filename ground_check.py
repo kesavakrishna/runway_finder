@@ -36,7 +36,7 @@ SITE_MARGIN_M = 300              # ground loaded around each site beyond its end
 # The typical real runway on the eastern Colorado plains, measured with 3DEP by validate.py
 # (the median over 35 runways). validate.py re-measures it on every run and warns if these drift.
 RUNWAY_YARDSTICK = {"median_slope_pct": 1.02, "p95_slope_pct": 2.01}
-GROUND_COLUMNS = ["ground_median_slope_pct", "ground_p95_slope_pct", "ground_check"]
+GROUND_COLUMNS = ["ground_median_slope_pct", "ground_p95_slope_pct", "ground_earthwork_m3", "ground_check"]
 
 
 # ============================================================================= RUNWAY GEOMETRY ON A GRID
@@ -112,6 +112,7 @@ def flatness(dem, xs, ys, cx, cy, u, length_m):
       median_slope_pct  the typical 30 m square
       p95_slope_pct     the roughest 5% of squares (ditches, banks, field edges)
       end_to_end_pct    the height difference between the two ends / the length
+      earthwork_m3      rough volume of earth to move to grade it (see earthwork_m3())
     """
     under = footprint_mask(xs, ys, cx, cy, u, length_m)
     slope = w.slope_percent(dem)[under]
@@ -121,7 +122,24 @@ def flatness(dem, xs, ys, cx, cy, u, length_m):
     drop = abs(w.sample_grid(dem, xs, ys, *end_a) - w.sample_grid(dem, xs, ys, *end_b))
     return {"median_slope_pct": round(float(np.nanmedian(slope)), 2),
             "p95_slope_pct": round(float(np.nanpercentile(slope, 95)), 2),
-            "end_to_end_pct": round(drop / length_m * 100, 2)}
+            "end_to_end_pct": round(drop / length_m * 100, 2),
+            "earthwork_m3": earthwork_m3(dem, xs, ys, cx, cy, u, under)}
+
+
+def earthwork_m3(dem, xs, ys, cx, cy, u, under, res=w.RES_M):
+    """
+    Earth to cut and fill (m3) to grade the strip to the flat, tilted plane that fits it best: the
+    height gap between ground and plane, added up over every 30 m square. A cost figure for comparing
+    sites, not a design: a real runway also has a crown and a designed profile along its length.
+    """
+    gx, gy = np.meshgrid(xs - cx, ys - cy)
+    along, across, z = (gx * u[0] + gy * u[1])[under], (-gx * u[1] + gy * u[0])[under], dem[under]
+    known = np.isfinite(z)
+    # The plane: z = a + b * along + c * across, fitted by least squares.
+    design = np.column_stack([np.ones(known.sum()), along[known], across[known]])
+    plane, *_ = np.linalg.lstsq(design, z[known], rcond=None)
+    gap_m = np.abs(z[known] - design @ plane)
+    return int(round(gap_m.sum() * res * res, -2))      # to the nearest 100 m3: it's an estimate
 
 
 def as_flat_as_runways(m, ruler=RUNWAY_YARDSTICK):
@@ -154,6 +172,7 @@ def main(path=CANDIDATES):
     measured = [site_flatness(r.x, r.y, r.angle_deg, r.strip_length_m, to_lonlat) for r in df.itertuples()]
     df["ground_median_slope_pct"] = [m["median_slope_pct"] if m else None for m in measured]
     df["ground_p95_slope_pct"] = [m["p95_slope_pct"] if m else None for m in measured]
+    df["ground_earthwork_m3"] = [m["earthwork_m3"] if m else None for m in measured]
     df["ground_check"] = [verdict(m) for m in measured]
     df.to_csv(path, index=False)
     counts = df["ground_check"].value_counts().to_dict()

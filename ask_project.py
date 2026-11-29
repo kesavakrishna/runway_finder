@@ -31,7 +31,8 @@ from agent_tuner import parse_json
 MAX_STEPS = 6                # tool calls per question, so a confused model can't loop forever
 TOOL_TEMPERATURE = 0.1       # low: picking tools and quoting results needs care, not creativity
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
-                "nearest_turbine_m", "part77_penetrations", "ground_p95_slope_pct", "ground_check",
+                "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct", "ground_p95_slope_pct",
+                "ground_check",
                 "lat", "lon"]
 
 
@@ -92,6 +93,11 @@ def tool_validation():
     return out
 
 
+def tool_changes(last=10):
+    """The most recent decisions that changed the project's behavior, newest first."""
+    return {"changes": list(reversed(pdata.load("change_log")))[:int(last)]}
+
+
 _PREP = {}       # the screen's loaded maps, kept after the first what-if (loading takes a few seconds)
 
 
@@ -128,6 +134,9 @@ TOOLS = {
                           '{"rank": <int>}', ["sites", "model"]),
     "validation": (tool_validation, "how the screen did against 35 real runways and bare-earth heights, "
                    "before and after the flatness fix", "none", ["validation_runways", "validation_picks"]),
+    "changes": (tool_changes, "recent decisions that changed the project (lessons approved, rule changes, "
+                "evals): when, by whom and why", '{"last": <optional int, default 10>}',
+                ["change_log"]),
     "what_if": (tool_what_if, "run the real screen with changed settings (slow: a few seconds) and check "
                 "the result against the requirements", '{"settings": {"max_slope_pct": 1.2, ...}}',
                 ["model"]),
@@ -143,6 +152,9 @@ Each reply must be ONLY one JSON object, either a tool call:
 {{"tool": "<name>", "args": {{...}}}}
 or, once the tool results answer the question, the final answer:
 {{"answer": "<2-5 plain sentences, citing site ranks and values from the tool results>"}}
+A question about changed settings ("what if", "if the clearance were 500 m") needs the what_if tool: a
+requirement can fail because a setting breaks it, even when today's sites look fine, and only what_if
+checks that.
 If the tools can't answer the question, say so in the answer instead of guessing."""
 
 

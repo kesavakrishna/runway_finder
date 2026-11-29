@@ -55,6 +55,8 @@ SOURCES = {
                  'python feedback_loop.py add "<sentence>" "<why>"'),
     "lessons": ("lessons.json", "lessons proposed from feedback, and the engineer's decision on each",
                 "python feedback_loop.py review"),
+    "change_log": ("change_log.jsonl", "every decision that changed the project's behavior: when, who, why",
+                   'python change_log.py "<what changed and why>"'),
 }
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 
@@ -80,7 +82,7 @@ def catalog():
 
 def load(name):
     """
-    The contents of one source: a DataFrame for .csv, a dict for .json, text for anything else.
+    The contents of one source: a DataFrame for .csv, a dict for .json, a list for .jsonl, else text.
     A missing file raises FileNotFoundError naming the command that makes it.
     """
     p = path(name)
@@ -89,4 +91,6 @@ def load(name):
     if p.endswith(".csv"):
         return pd.read_csv(p)
     with open(p, encoding="utf-8") as f:
+        if p.endswith(".jsonl"):                     # one JSON object per line -> a list
+            return [json.loads(line) for line in f if line.strip()]
         return json.load(f) if p.endswith(".json") else f.read()

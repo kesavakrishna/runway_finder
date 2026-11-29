@@ -1,0 +1,20 @@
+{
+  "settings": {
+    "max_slope_pct": 1.5,
+    "min_separation_m": 5000,
+    "max_dist_to_turbine_m": 10000,
+    "min_turbine_clearance_m": 1000,
+    "top_n": 15,
+    "strip_length_m": 1830,
+    "smooth_squares": 3,
+    "allow_rough_pct": 5.0
+  },
+  "suitable_area_pct": 34.36,
+  "strip_center_pixels": 167225,
+  "n_sites": 15,
+  "skipped_for_blocked_approach": 31,
+  "best_mean_slope_pct": 0.401,
+  "worst_mean_slope_pct": 0.619,
+  "worst_end_to_end_grade_pct": 0.602,
+  "median_nearest_turbine_m": 4924.0
+}

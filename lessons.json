@@ -5,14 +5,14 @@
    "text": "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
    "category": "wrong comparison",
    "from": "F5",
-   "status": "proposed"
+   "status": "approved"
   },
   {
    "id": "L2",
    "text": "Always define and validate the comparison scope for relative claims against the report's ranked dataset.",
    "category": "wrong scope",
    "from": "F6",
-   "status": "proposed"
+   "status": "approved"
   }
  ]
 }

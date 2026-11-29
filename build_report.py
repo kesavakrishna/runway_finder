@@ -265,6 +265,36 @@ def validation_section():
     return "\n".join([note, "", embed("validation_report.md")])
 
 
+def evals_section():
+    """The LLM evals (eval_report.py) and the most recent decisions in the change log."""
+    parts = []
+    if exists("eval_results.json"):
+        rows = []
+        for r in json.loads(read("eval_results.json")):
+            s = r["summary"]
+            wrong = s.get("wrong_comparisons", {})
+            rows.append([r["label"], r["model"].split("/")[-1], r.get("data", "-"),
+                         f"{wrong.get('mean', '-')} ({wrong.get('min', '-')}-{wrong.get('max', '-')})",
+                         f"{s['failures']}/{s['runs']}"])
+        parts += [source_note("eval_results.json"), "",
+                  "Each eval writes the site report several times and scores every run with the project's "
+                  "own checks. Rows marked (re-scored) are the same saved reports, scored again after the "
+                  "checks improved.", "",
+                  table(["Eval", "Model", "Data", "Wrong comparisons per report (range)", "Failed runs"],
+                        rows), ""]
+    if exists("change_log.jsonl"):
+        import change_log
+        recent = list(reversed(change_log.entries(path(change_log.LOG_FILE))))[:RECENT_CHANGES]
+        parts += ["**Recent decisions** (newest first; every one is in `change_log.jsonl`):", ""]
+        parts += [f"- {e['time']}, {e['kind']}, by {e['by']}: {e['summary']}" for e in recent]
+    if not parts:
+        return missing("eval_results.json", 'python eval_report.py --runs 6 --label "baseline"')
+    return "\n".join(parts)
+
+
+RECENT_CHANGES = 8      # how many change log entries the combined report shows
+
+
 def surrogate_section():
     if not exists("surrogate_report.md"):
         return missing("surrogate_report.md", "python surrogate_model.py")
@@ -322,6 +352,7 @@ def build():
          "## 4. Digital thread: requirements to verification", "", thread_section(), "",
          "## 5. Surrogate model (machine learning on the screen's runs)", "", surrogate_section(), "",
          "## 6. Validation against the real world", "", validation_section(), "",
+         "## 7. Evals and decisions", "", evals_section(), "",
          "## Caveats across the project", "", CAVEATS, ""]
     return "\n".join(L)
 

@@ -29,7 +29,12 @@ The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typ
 | `project_data.py` | The data layer: one place to read every source (requirements, model, sites, validation, the agent's trials, the surrogate's runs), each with the file it came from and when that file was last written. |
 | `ask_project.py` | Ask the project a question in plain English. An agent answers by calling tools built on the data layer (or by running the real screen for a what-if), so the code computes every fact. The harness refuses unknown tools, limits the steps, checks every number in the answer against the tool results, and lists the sources it used. |
 | `feedback_loop.py` | Turns reviewer feedback into tests and lessons. A flagged sentence is saved with its data and re-checked on every test run; if no check catches it, the LLM proposes one general lesson, which reaches the report writer only after an engineer approves it (`lessons.json`). |
+| `aerial.py` | The check a person does by eye: the USDA NAIP aerial photo of a site with the runway drawn on, to spot fences, roads, buildings and gullies the maps can't see. Shown in the app. |
 | `app.py` | The demo app (Streamlit): the screen with live sliders and requirements check, the ask agent, the review loop, and the validation scores, on one page. |
+| `wind.py` | Five years of hourly winds at Limon's airport (Iowa Environmental Mesonet): each site's share of hours with a crosswind of 20 knots or less for its heading. That's how REQ-010 is verified. |
+| `change_log.py` | The change log (`change_log.jsonl`): every decision that changed how the project behaves (lessons approved or rejected, rule changes, eval results), with when, who and why. Shown in the app's Review tab. |
+| `eval_report.py` | Scores the LLM-written report over several runs with the project's own checks (wrong comparisons, unverified numbers, fallbacks, failures, time), so a change such as an approved lesson or a different model shows its effect in numbers. |
+| `eval_agent.py` | Scores the ask agent on questions whose answers the code works out from the data. |
 | `llm.py` | Small helper for NVIDIA NIM (OpenAI-compatible API). |
 | `run_all.py` | Runs every step below in order with one command, then prints a summary of what worked. |
 | `build_report.py` | Gathers the latest output of every step into one file, `project_report.md`, with an at-a-glance summary at the top. Runs automatically as the last step of `run_all.py`. |
@@ -51,8 +56,8 @@ streamlit run app.py
 ```
 
 Opens in the browser (usually http://localhost:8501). **Screen**: move the settings and the real screen
-re-runs in about a second, with the map, the sites, and the requirements check (drag the turbine clearance
-below 1,000 m and REQ-005 turns red). **Ask**: ask the project a question; the agent answers from tools and
+re-runs in about a second, with the map, the sites, the requirements check (drag the turbine clearance
+below 1,000 m and REQ-005 turns red), and any site's aerial photo with the runway drawn on. **Ask**: ask the project a question; the agent answers from tools and
 the checks run on its answer. **Review**: flag a wrong sentence in the site report, see whether a check
 catches it, and approve or reject proposed lessons. **Validation**: the before/after scores. Run
 `run_all.py` once first; the Ask and Review tabs need the LLM key.
@@ -140,10 +145,43 @@ buildings). That fix is now a requirement in the model (REQ-011), and REQ-002 sa
 | Sites picked near Limon | 4 | 15 |
 | Picks as flat as a typical real runway | 4/4 | 11/15 |
 
+A third check is done by eye: `aerial.py` shows each site's aerial photo with the runway drawn on. Rank 1's
+photo shows the strip crossing three field boundaries (likely fences) that no map shows; rank 3's, which the
+ground check flags as rough, shows eroded gullies beside it and a dirt road across its north end.
+
 The fix nearly triples the good sites, but lets a few rough ones through: roughness about 10 m across that the
 screen's 30 m data can't see. That's why `ground_check.py` now re-measures every pick and flags the rough
 ones, rather than trusting the screen. The fix was chosen on the same 35 runways it's scored on, so check 1's
 "after" number is a little optimistic; check 2 is the guard against loosening too far.
+
+## Wind and earthwork
+
+- **Wind (REQ-010).** Five years of hourly winds at Limon's airport give each site's wind coverage: the share of
+  hours with a crosswind of 20 knots or less on its heading. All 15 sites are covered 97.1-99.8% of the time,
+  so REQ-010 (95%) passes. It used to be a gap in the traceability matrix, because its text said "within aircraft
+  limits", which nobody could check. The 20 knots is an assumption (the FAA design value for the largest
+  aircraft; the WindRunner's own limit isn't public), and it matters: at 16 knots, east-west runways drop to
+  about 93% and would fail.
+- **Earthwork.** The ground check estimates the earth to cut and fill to grade each strip, from bare-earth
+  heights. The 4 rough sites need the most (106,600-249,300 m3), the flat ones 31,500-92,700 m3: a cost
+  figure that ranks sites differently from slope alone.
+
+## Evals: measuring the LLM, not trusting one run
+
+`eval_report.py` writes the site report several times and scores every run with the project's own checks;
+`eval_agent.py` asks the agent questions whose answers the code works out. Results go to `eval_results.json`
+and the change log. What the first experiment taught:
+
+- **Did the approved lessons help?** No measurable effect: 0.45 wrong comparisons per report without them
+  (11 reports), 0.83 with them (6). The spread between runs (about 1.1 per report) is bigger than that gap;
+  telling a change of one mistake per report apart would take about 19 runs per condition.
+- **Is a bigger model better?** Nemotron Ultra (550B) scored 1.0 (4 reports): no clear difference, but it was
+  faster. It first scored 3.5, and nearly all of that was the checker misreading its richer wording.
+- **The measuring tool needed fixing first, twice.** The lessons made the model write scoped claims ("within
+  the top five, rank 3 has the highest elevation"), and the bigger model wrote ordinals ("the second-smallest
+  grade") with typographic hyphens and spaces ("9 648 m"). The checks judged those wrongly, so they were taught
+  scopes, ordinals and typography, and every eval was re-scored on its saved reports with the final checks.
+  Comparisons run on a frozen data snapshot, so only the change being tested differs.
 
 ## Tests
 

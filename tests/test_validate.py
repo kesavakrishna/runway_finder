@@ -12,6 +12,7 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import aerial  # noqa: E402
 import ground_check as gc  # noqa: E402
 import validate as v  # noqa: E402
 import windrunner_strip_finder as w  # noqa: E402
@@ -110,6 +111,27 @@ class Scoring(unittest.TestCase):
         self.assertEqual(gc.verdict(flat), "flat")
         self.assertEqual(gc.verdict(rough), "rough")
         self.assertEqual(gc.verdict(None), "no data")
+
+    def test_the_photo_outline_is_the_runway_rectangle(self):
+        corners = np.array(aerial.runway_corners(0, 0, 0, 1830, width_m=90))    # angle 0 points east
+        self.assertAlmostEqual(np.ptp(corners[:, 0]), 1830)       # east-west extent = the length
+        self.assertAlmostEqual(np.ptp(corners[:, 1]), 90)         # north-south extent = the width
+
+    def test_wind_coverage(self):
+        import wind
+        north_wind = (np.array([0.0, 0.0]), np.array([30.0, 30.0]))        # 30 knots from the north
+        self.assertEqual(wind.coverage_pct(0, *north_wind), 100.0)       # along a north-south runway
+        self.assertEqual(wind.coverage_pct(90, *north_wind), 0.0)        # straight across an east-west one
+        calm_and_variable = (np.array([np.nan, np.nan]), np.array([0.0, 25.0]))
+        self.assertEqual(wind.coverage_pct(0, *calm_and_variable), 50.0)  # calm counts; variable 25 kt doesn't
+
+    def test_earthwork_is_zero_for_a_tilted_plane_and_counts_a_bump(self):
+        dem, _, xs, ys = flat_grassland()
+        dem += (xs - xs[0]) * 0.01                       # a perfectly even 1% tilt: nothing to move
+        self.assertEqual(gc.flatness(dem, xs, ys, xs[CENTER], ys[CENTER], EAST, LENGTH_M)["earthwork_m3"], 0)
+        dem[CENTER, CENTER] += 2.0                       # a 2 m mound on one 30 m square under the strip
+        moved = gc.flatness(dem, xs, ys, xs[CENTER], ys[CENTER], EAST, LENGTH_M)["earthwork_m3"]
+        self.assertTrue(1500 <= moved <= 3600)          # about 2 m x 900 m2 = 1,800 m3, plus the plane's tilt
 
     def test_surface_groups(self):
         self.assertEqual(v.surface_group("ASPH-GRVL-F"), "paved")

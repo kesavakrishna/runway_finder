@@ -4,7 +4,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 ## Summary
 
-11 requirements: 7 OK, 4 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
+11 requirements: 8 OK, 3 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
 
 ## 1. Requirements quality
 
@@ -24,8 +24,8 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall be located within [TBD: what must be decided] of existing roads and shall provide drainage capacity meeting [TBD: what must be decided]. _(Combined original dual-aspect requirement into one measurable statement using 'shall' and [TBD] placeholders for distance and drainage criteria.)_
-- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum load capacity of [TBD: what must be decided] and a surface evenness of [TBD: what must be decided]. _(Replaced vague term 'suitable' with measurable load and evenness criteria; [TBD] placeholders replace unspecified numerical values.)_
+- **REQ-008**: The airstrip shall be located within [TBD: maximum distance] of existing roads and shall provide drainage capacity to prevent water accumulation exceeding [TBD: depth] under [TBD: design storm intensity]. _(Merges the original compound requirement into one measurable statement. Replaced 'should' with 'shall', and quantified 'reasonably close' and 'adequate' using [TBD] placeholders for distance, water depth, and storm intensity.)_
+- **REQ-009**: The airstrip surface shall support WindRunner aircraft loading with a minimum bearing capacity of [TBD: kPa]. _(Replaced vague 'suitable' with measurable 'minimum bearing capacity in kPa'. [TBD] placeholder for the specific capacity value, to be decided based on WindRunner specifications.)_
 
 ## 2. Model validation (model vs. requirement text vs. code)
 
@@ -52,11 +52,12 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-005 | PASS | 15/15 sites meet site.distanceToNearestTurbineM >= 1000 |
 | REQ-006 | PASS | 15/15 sites meet site.distanceToNearestTurbineM <= 10000 |
 | REQ-007 | PASS (by design) | enforced by the screen's land-cover filter; every reported site satisfies it |
+| REQ-010 | PASS | 15/15 sites meet strip.windCoveragePct >= 95 |
 | REQ-011 | PASS (by design) | enforced by screen setting derived from REQ-011; every reported site satisfies it |
 
 ## 5. Test cases
 
-19 accepted test case(s), saved in test_cases.json.
+20 accepted test case(s), saved in test_cases.json.
 
 ## 6. Traceability matrix
 
@@ -71,7 +72,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-007 | Land cover | SuitableLandCover | candidateSite | - | PASS (by design) | 2 | **OK** |
 | REQ-008 | Access and drainage | - | - | - | NOT VERIFIED | 1 | **NEEDS REWRITE; GAP: not in model** |
 | REQ-009 | Surface | - | - | - | NOT VERIFIED | 1 | **NEEDS REWRITE; GAP: not in model** |
-| REQ-010 | Wind alignment | - | - | - | NOT VERIFIED | 1 | **GAP: not in model** |
+| REQ-010 | Wind alignment | WindCoverage | candidateSite.strip | - | PASS | 2 | **OK** |
 | REQ-011 | Rough area allowance | RoughAreaAllowance | candidateSite.strip | allow_rough_pct | PASS (by design) | 2 | **OK** |
 
 ## 7. What needs attention
@@ -79,4 +80,3 @@ _Illustrative requirements and model written for this demo; not Radia data._
 - **REQ-003 (Maximum end-to-end grade)**: the model and the requirement text disagree; decide which is right, then fix the other.
 - **REQ-008 (Access and drainage)**: rewrite it so it is singular and measurable (section 1); add it to the system model with a constraint the screen or a test can check.
 - **REQ-009 (Surface)**: rewrite it so it is singular and measurable (section 1); add it to the system model with a constraint the screen or a test can check.
-- **REQ-010 (Wind alignment)**: add it to the system model with a constraint the screen or a test can check.

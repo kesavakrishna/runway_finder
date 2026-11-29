@@ -55,7 +55,9 @@ end_to_end_grade_pct  elevation difference between the two runway ends divided b
 elevation_m           average ground elevation of the two runway ends, meters
 nearest_turbine_m     distance from the strip center to the closest wind turbine, meters
 part77_penetrations   turbines that poke through the simplified approach surface (0 = clear)
+wind_coverage_pct     % of hours (5 years at Limon airport) with a crosswind of 20 knots or less
 ground_p95_slope_pct  slope of the roughest 5% of the strip, re-measured with USGS bare-earth 10 m data
+ground_earthwork_m3   rough earth to cut and fill to grade the strip (bare-earth data); a cost comparison
 ground_check          "flat" if that ground is at least as flat as a typical real runway, "rough" if not
                       (a rough site needs a closer look before anyone relies on it)
 """
@@ -128,6 +130,9 @@ RANKED_COLUMNS = {
     "mean_slope_pct": ("mean slope", "flattest", "steepest"),
     "end_to_end_grade_pct": ("end-to-end grade", "smallest grade", "largest grade"),
     "ground_p95_slope_pct": ("roughest 5% of the ground (bare-earth)", "smoothest", "roughest"),
+    "wind_coverage_pct": ("wind coverage at a 20 knot crosswind limit", "least covered", "best covered"),
+    "ground_earthwork_m3": ("earthwork to grade the strip (rough estimate)", "least earthwork",
+                            "most earthwork"),
 }
 
 
@@ -166,7 +171,8 @@ def build_messages(df, settings, notes, section=SECTIONS[0]):
     # Only the columns the report needs. x, y and angle_deg are left out because they're internal
     # numbers that would only distract the model.
     cols = ["rank", "approx_runway", "true_heading_deg", "mean_slope_pct", "end_to_end_grade_pct",
-            "elevation_m", "nearest_turbine_m", "part77_penetrations", "ground_p95_slope_pct",
+            "elevation_m", "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct",
+            "ground_p95_slope_pct", "ground_earthwork_m3",
             "ground_check", "lat", "lon"]
     # lat/lon rounded to 5 decimals (about 1 m): precise enough, with fewer digits to copy wrongly.
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)
@@ -206,8 +212,9 @@ def lessons_section(path=LESSONS_FILE):
 # ============================================================================= THE NUMBER CHECK
 # A pattern that finds numbers in text: 1,830 / 0.501 / -3 / 2021.
 # The (?<![\w.]) part means "not glued to a letter, digit or dot in front", so a number is matched
-# whole and not as a fragment of a longer token.
-NUM_RE = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?")
+# whole and not as a fragment of a longer token. A comma counts as a thousands separator only before
+# exactly three digits, so an order written "ranks 14,10,9" is three ranks, not the number 14,109.
+NUM_RE = re.compile(r"(?<![\w.])-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 
 
 def allowed_numbers(df, settings, notes=""):
@@ -240,11 +247,22 @@ def allowed_numbers(df, settings, notes=""):
     walk(settings)
     vals.update(float(m.replace(",", "")) for m in NUM_RE.findall(notes))
     # constants that describe the method itself: strip length (m and ft), width, grid size,
-    # 10 km, the land-cover year, Part 77, UTM zone 13, the 34:1 slope, 3,048 m ramp, number of sites
+    # 10 km, the land-cover year, Part 77, UTM zone 13, the 34:1 slope, 3,048 m ramp, number of sites,
+    # and 95 (the "p95" slope is the 95th percentile; REQ-010 asks for 95% wind coverage)
     vals.update([w.STRIP_LENGTH_M, 6000, w.STRIP_WIDTH_M, w.RES_M, 10, 2021, 77, 13, w.APPROACH_SLOPE,
-                 w.APPROACH_LEN_M, len(df)])
+                 w.APPROACH_LEN_M, len(df), 95])
     vals |= {v / 1000 for v in vals}            # meters -> kilometers
     return vals
+
+
+def plain(text):
+    """
+    The text with the typography LLMs like swapped for plain characters: a non-breaking hyphen
+    ("second-smallest") becomes "-", and a narrow space between digits ("9 648 m") becomes a comma.
+    Without this, a bigger model's report hid a wrong claim from both checks.
+    """
+    text = text.translate({0x2010: "-", 0x2011: "-", 0x2012: "-"})
+    return re.sub(r"(?<=\d)[   ](?=\d{3}\b)", ",", text)
 
 
 def unverified_numbers(text, allowed):
@@ -256,6 +274,7 @@ def unverified_numbers(text, allowed):
       "0.5"   (1 decimal)   matches anything from 0.45 to 0.55, so a rounded 0.501 passes
       "2,970" (no decimals) matches 2969.5 to 2970.5
     """
+    text = plain(text)
     bad = []
     for m in NUM_RE.finditer(text):
         raw = m.group().replace(",", "")
@@ -297,6 +316,39 @@ LOWER_WORDS = ("lower", "smaller", "less", "fewer", "closer", "shorter", "flatte
 HIGHER_WORDS = ("higher", "larger", "greater", "more", "farther", "further", "longer", "steeper", "rougher")
 COMPARISON_RE = re.compile(r"\b(" + "|".join(LOWER_WORDS + HIGHER_WORDS) + r")\b(.*?)\bthan\b(.*)", re.I)
 CLAUSE_RE = re.compile(r"(?<=[.;:,])\s+")    # clauses end at ". " "; " ": " ", " (not the comma in 1,649)
+SENTENCE_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+
+# A claim can be limited to a group: "within the top five", "among ranks 1-5". The range and most/least
+# checks then judge it within that group. A group the code can't pin down ("all other sites", "among
+# those") means the claim is skipped, rather than judged against the wrong sites. (Before this, scoped
+# claims were judged against all 15 sites: an eval found half the flags on scoped prose were false.)
+NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10}
+GROUP_SIZE = r"(\d+|" + "|".join(NUMBER_WORDS) + r")"
+# "top five", "top 5", or "the five highest-ranked sites"
+TOP_N_RE = re.compile(rf"\btop {GROUP_SIZE}\b|\b{GROUP_SIZE} (?:highest|top|best)[- ]ranked\b", re.I)
+RANK_SPAN_RE = re.compile(r"\branks? (\d+)\s*(?:-|–|to|through)\s*(\d+)\b", re.I)
+# "across the five" points back to a group named earlier, which the code can't see, so it's vague too.
+VAGUE_SCOPE_RE = re.compile(r"\b(among|within|all other|other sites|of these|of those|the rest|"
+                            r"top-ranked|their|these|those|the (?:" + "|".join(NUMBER_WORDS) + r"))\b", re.I)
+# "second-smallest", "3rd closest": the place in the order a claim names (a bare "smallest" is 1st).
+ORDINAL_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+                 "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth"]
+ORDINALS = {word: place for place, word in enumerate(ORDINAL_WORDS, start=1)}
+SUFFIXES = {1: "st", 2: "nd", 3: "rd"}                                   # 1st, 2nd, 3rd, then 4th...15th
+ORDINALS.update({f"{n}{SUFFIXES.get(n, 'th')}": n for n in range(1, 16)})
+
+
+def scope(text, df):
+    """The sites a claim is about: all of df, the group the text names, or None if the group is vague."""
+    span = RANK_SPAN_RE.search(text)
+    if span:
+        return df[df["rank"].between(int(span.group(1)), int(span.group(2)))]
+    top = TOP_N_RE.search(text)
+    if top:
+        n = (top.group(1) or top.group(2)).lower()
+        return df[df["rank"] <= (int(n) if n.isdigit() else NUMBER_WORDS[n])]
+    return None if VAGUE_SCOPE_RE.search(text) else df
 
 
 def same_value(raw, value):
@@ -305,7 +357,7 @@ def same_value(raw, value):
     return abs(float(raw.replace(",", "")) - value) <= 0.5 * 10 ** (-decimals) + 1e-9
 
 
-def wrong_range(text, df):
+def wrong_range(text, df, where=""):
     """Ranges like 'from A to B' where A and B are one column's values but not its lowest and highest."""
     bad = []
     for m in RANGE_RE.finditer(text):
@@ -314,7 +366,8 @@ def wrong_range(text, df):
             values = df[col].dropna() if col in df.columns else []
             both_in_column = any(same_value(a, v) for v in values) and any(same_value(b, v) for v in values)
             if both_in_column and not (same_value(a, values.min()) and same_value(b, values.max())):
-                bad.append((m.group(), f"the real range of {col} is {values.min():g} to {values.max():g}"))
+                real = f"{values.min():g} to {values.max():g}"
+                bad.append((m.group(), f"the real range of {col}{where} is {real}"))
                 break
     return bad
 
@@ -335,40 +388,52 @@ def backwards_comparison(clause):
     return not holds
 
 
-def wrong_extremes(text, df):
+def wrong_extremes(clause, df, where=""):
     """
     Claims like 'the most distant turbine (9,648 m)' where the value isn't that column's extreme.
     A value found in several columns only counts as wrong if it's the extreme of none of them.
-    Claims limited to a group ("among the top four") are skipped: the group can't be known for sure.
     """
     bad = []
-    for clause in CLAUSE_RE.split(text):
-        if "among" in clause.lower():
+    for m in EXTREME_RE.finditer(clause):
+        word, raw = m.group(1).lower(), m.group(2)
+        # "ordered from smallest to largest are ranks 3 (0.024%), ..." reads out an order, it
+        # doesn't call rank 3 the largest. (That wording comes from the facts the code hands over.)
+        reads_out_an_order = re.search(r"\bto\s*$", clause[:m.start()], re.I)
+        if reads_out_an_order:
             continue
-        for m in EXTREME_RE.finditer(clause):
-            word, raw = m.group(1).lower(), m.group(2)
-            # "ordered from smallest to largest are ranks 3 (0.024%), ..." reads out an order, it
-            # doesn't call rank 3 the largest. (That wording comes from the facts the code hands over.)
-            reads_out_an_order = re.search(r"\bto\s*$", clause[:m.start()], re.I)
-            if reads_out_an_order:
-                continue
-            ends = []          # the end this claim names, for each column holding the value
-            for col in RANKED_COLUMNS:
-                values = df[col].dropna() if col in df.columns else []
-                if any(same_value(raw, v) for v in values):
-                    ends.append((col, values.min() if word in LOWEST_WORDS else values.max()))
-            if ends and not any(same_value(raw, end) for _, end in ends):
-                col, end = ends[0]
-                bad.append((m.group(), f"the {word} {col} is {end:g}"))
+        # "the second-smallest grade (0.19%)" claims 2nd place, not 1st: check that place instead.
+        before = re.search(r"(\w+)[\s-]*$", clause[:m.start()])
+        place = ORDINALS.get(before.group(1).lower(), 1) if before else 1
+        ends = []          # the value at that place, for each column holding the claimed value
+        for col in RANKED_COLUMNS:
+            values = df[col].dropna() if col in df.columns else []
+            if any(same_value(raw, v) for v in values) and place <= len(values):
+                in_order = sorted(values, reverse=word in HIGHEST_WORDS)
+                ends.append((col, in_order[place - 1]))
+        if ends and not any(same_value(raw, end) for _, end in ends):
+            col, end = ends[0]
+            claim = word if place == 1 else f"{before.group(1).lower()}-{word}"
+            bad.append((m.group(), f"the {claim} {col}{where} is {end:g}"))
     return bad
 
 
 def wrong_comparisons(text, df):
-    """Every wrong range, extreme and backwards comparison in the report, as (part, why) pairs."""
-    bad = wrong_range(text, df) + wrong_extremes(text, df)
-    for clause in CLAUSE_RE.split(text):
-        if backwards_comparison(clause):
-            bad.append((clause.strip(), "the numbers say the opposite"))
+    """
+    Every wrong range, extreme and backwards comparison in the report, as (part, why) pairs. Each claim
+    is judged within the group named earlier in its sentence or in its own clause: "Among ranks 1-5,
+    rank 1 has the highest grade" is judged within ranks 1-5.
+    """
+    bad = []
+    for sentence in SENTENCE_RE.split(plain(text)):
+        so_far = ""
+        for clause in CLAUSE_RE.split(sentence):
+            so_far += clause + " "
+            group = scope(so_far, df)
+            if group is not None and len(group):
+                where = "" if group is df else f" among ranks {group['rank'].min()}-{group['rank'].max()}"
+                bad += wrong_range(clause, group, where) + wrong_extremes(clause, group, where)
+            if backwards_comparison(clause):
+                bad.append((clause.strip(), "the numbers say the opposite"))
     return bad
 
 

@@ -1,0 +1,254 @@
+[
+ {
+  "time": "2026-11-29 12:52",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "passed": 7,
+  "total": 8,
+  "runs": [
+   {
+    "question": "How many candidate sites did the screen find?",
+    "expected": [
+     "15"
+    ],
+    "answer": "The screen identified 15 candidate sites ranked 1 through 15. Approximate runways range from 02/20 to 18/36, mean slopes from 0.401% to 0.619%, and ground conditions are flat or rough.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 22,
+    "passed": true
+   },
+   {
+    "question": "Which site is closest to a wind turbine, and how far is it?",
+    "expected": [
+     "14",
+     "1006"
+    ],
+    "answer": "Site rank 14 is the closest to a wind turbine, at a distance of 1,006 meters; it serves runway 08/26 and has a flat bare-earth ground check. All other ranked sites are at least 1,465 meters away.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 11,
+    "passed": true
+   },
+   {
+    "question": "Which site sits at the lowest elevation?",
+    "expected": [
+     "10"
+    ],
+    "answer": "The lowest-elevation site is rank 10, with an elevation of 1584.0 m (approx runway 06/24). It has the minimum elevation among all screened sites.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 13,
+    "passed": true
+   },
+   {
+    "question": "Which site has the smallest end-to-end grade?",
+    "expected": [
+     "3"
+    ],
+    "answer": "The site with the smallest end-to-end grade is rank 3, with an end-to-end grade of 0.024% (runway 18/36). This is notably lower than the next smallest, rank 1 at 0.19%, and all other sites exceed 0.2%. Rank 3 also has a mean slope of 0.474% and a flat ground check, though its ground_p95_slope is 2.27%.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 12,
+    "passed": true
+   },
+   {
+    "question": "Which sites did the bare-earth ground check flag as rough?",
+    "expected": [
+     "3",
+     "6",
+     "10",
+     "13"
+    ],
+    "answer": "The bare-earth ground check flagged sites 3, 6, 10, and 13 as rough. Site 3 (runway 18/36) had a ground p95 slope of 2.27%, site 6 (10/28) had 2.31%, site 10 (06/24) had 3.84%, and site 13 (10/28) had 3.63%. All other sites were checked as flat.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 11,
+    "passed": true
+   },
+   {
+    "question": "Which requirement sets the minimum distance between a site and a turbine?",
+    "expected": [
+     "REQ-005"
+    ],
+    "answer": "The requirement that sets the minimum distance between a site and a turbine is REQ-005 (Turbine clearance), which mandates that the airstrip center be located at least 1,000 m from the nearest wind turbine. This is expressed in the constraint `site.distanceToNearestTurbineM >= 1000` and was verified as PASS with status OK. No other requirement specifies a minimum turbine-to-site distance; REQ-006 only sets a maximum proximity of 10,000 m.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "requirements"
+    ],
+    "seconds": 11,
+    "passed": true
+   },
+   {
+    "question": "How many of the real runways did the screen accept after the flatness fix, terrain only?",
+    "expected": [
+     "22"
+    ],
+    "answer": "After the flatness fix, the screen accepted 22 of the 35 real runways with terrain-only checks, compared to only 4 before the fix. This increase demonstrates that the flatness correction significantly improved the model's ability to identify viable sites.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "validation"
+    ],
+    "seconds": 10,
+    "passed": true
+   },
+   {
+    "question": "If the minimum turbine clearance were lowered to 500 m, which requirement would the run fail?",
+    "expected": [
+     "REQ-005"
+    ],
+    "answer": "Lowering the minimum turbine\u2011clearance threshold to 500\u202fm would not cause any requirement to fail. The screened site (rank\u202f1) has its nearest turbine 2\u202f970\u202fm away, which remains well above the new 500\u202fm limit, so REQ\u2011005 (Turbine clearance) still passes. All other requirements\u2014including the maximum end\u2011to\u2011end grade (REQ\u2011003, 0.19\u202f%\u202f\u2264\u202f1.2\u202f%), the clear approach (REQ\u2011004, 0 penetrations), and the minimum strip length (REQ\u2011001)\u2014continue to satisfy their constraints.",
+    "missing": [
+     "REQ-005"
+    ],
+    "unverified_numbers": 1,
+    "tools": [
+     "requirements",
+     "sites"
+    ],
+    "seconds": 23,
+    "passed": false
+   }
+  ]
+ },
+ {
+  "time": "2026-11-29 13:30",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "passed": 8,
+  "total": 8,
+  "runs": [
+   {
+    "question": "How many candidate sites did the screen find?",
+    "expected": [
+     "15"
+    ],
+    "answer": "The screen found 15 candidate sites, ranked ranks 1 through 15. Rank 1 has the lowest mean slope at 0.401% with a flat ground check, while rank 15 has the highest at 0.619% mean slope, also with a flat ground check.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 24,
+    "passed": true
+   },
+   {
+    "question": "Which site is closest to a wind turbine, and how far is it?",
+    "expected": [
+     "14",
+     "1006"
+    ],
+    "answer": "The closest site to a wind turbine is rank 14, which has an approximate runway 08/26 and is 1,006 meters from the nearest turbine. All other ranked sites are farther away, with the next closest being rank 10 at 1,465 meters.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 27,
+    "passed": true
+   },
+   {
+    "question": "Which site sits at the lowest elevation?",
+    "expected": [
+     "10"
+    ],
+    "answer": "The lowest\u2011elevation site is rank 10, with runway 06/24 at 1584.0 m. All other sites are higher, the next being rank 11 at 1619.5 m. This site also has the shortest nearest turbine distance at 1465 m and a rough ground check.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 10,
+    "passed": true
+   },
+   {
+    "question": "Which site has the smallest end-to-end grade?",
+    "expected": [
+     "3"
+    ],
+    "answer": "The site with the smallest end-to-end grade is rank 3, which has runway 18/36 and an end-to-end grade of 0.024%. This site also has a mean slope of 0.474% and an elevation of 1731.8 m.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 10,
+    "passed": true
+   },
+   {
+    "question": "Which sites did the bare-earth ground check flag as rough?",
+    "expected": [
+     "3",
+     "6",
+     "10",
+     "13"
+    ],
+    "answer": "The bare-earth ground check flagged sites 3, 6, 10, and 13 as rough. Site 3 (runway 18/36) had a ground_p95_slope_pct of 2.27, site 6 (runway 10/28) had 2.31, site 10 (runway 06/24) had 3.84, and site 13 (runway 10/28) had 3.63. All other ranked sites were marked as flat.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "sites"
+    ],
+    "seconds": 13,
+    "passed": true
+   },
+   {
+    "question": "Which requirement sets the minimum distance between a site and a turbine?",
+    "expected": [
+     "REQ-005"
+    ],
+    "answer": "REQ-005 sets the minimum turbine-to-site distance, requiring the airstrip center to be at least 1,000 m from the nearest wind turbine (constraint: site.distanceToNearestTurbineM >= 1000). This is the only requirement that specifies a minimum clearance from turbines, while REQ-006 caps the maximum distance at 10,000 m.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "requirements"
+    ],
+    "seconds": 11,
+    "passed": true
+   },
+   {
+    "question": "How many of the real runways did the screen accept after the flatness fix, terrain only?",
+    "expected": [
+     "22"
+    ],
+    "answer": "After the flatness fix, the screen accepted 22 of the 35 real runways when considering terrain only. This is a substantial increase from the 4 accepted before the fix.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "validation"
+    ],
+    "seconds": 7,
+    "passed": true
+   },
+   {
+    "question": "If the minimum turbine clearance were lowered to 500 m, which requirement would the run fail?",
+    "expected": [
+     "REQ-005"
+    ],
+    "answer": "Lowering the minimum turbine clearance to 500 m causes requirement REQ-005 to fail. The screen evaluated 15 sites, with rank 1 having a nearest turbine at 2,970 m and rank 2 at 808 m, but several sites fall below the 500 m threshold. REQ-005 is the only requirement flagged as failed under this setting.",
+    "missing": [],
+    "unverified_numbers": 0,
+    "tools": [
+     "what_if",
+     "what_if"
+    ],
+    "seconds": 31,
+    "passed": true
+   }
+  ]
+ }
+]

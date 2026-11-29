@@ -80,6 +80,49 @@ class MadeUpSentences(unittest.TestCase):
         # ...and the same shape, when wrong, is now caught instead of read as "9.4 m" and skipped.
         self.assertEqual(len(self.check("Rank 1 has the highest at 1649.4 m.")), 1)
 
+    def test_a_claim_is_judged_within_the_group_it_names(self):
+        # All from real reports, written after the lessons asked the model to state its scope.
+        self.assertEqual(self.check("Within the top five, rank 3 has the highest elevation (1,731.8 m)."), [])
+        self.assertEqual(self.check("Among the five flattest sites (ranks 1-5), rank 1 has the closest "
+                                    "turbine proximity at 2,970 m."), [])
+        # Wrong even within its own group: among ranks 1-5 the highest grade is rank 4's 0.337%.
+        wrong = "Among ranks 1-5, rank 1 has the highest end-to-end grade (0.19%)."
+        self.assertEqual(len(self.check(wrong)), 1)
+
+    def test_a_vaguely_named_group_is_skipped_not_guessed(self):
+        self.assertEqual(self.check("All other sites range between 0.19% and 0.454%."), [])
+        # From a bigger model's report: "their" means the 4 rough sites, and for them the range is right.
+        self.assertEqual(self.check("Their slopes range from 2.27% (rank 3) to 3.84% (rank 10)."), [])
+
+    def test_a_place_in_the_order_is_checked_as_that_place(self):
+        # From a bigger model's report, all true: 0.19% is the 2nd-smallest grade, 9,648 m the 2nd farthest.
+        self.assertEqual(self.check("It has the second-smallest end-to-end grade at 0.19%."), [])
+        self.assertEqual(self.check("Rank 3 has the second-farthest turbine distance (9,648 m)."), [])
+        self.assertEqual(self.check("Second closest turbine at 1,465 m."), [])
+        # ...and a wrong place is still caught: 0.19% is not the third-smallest.
+        self.assertEqual(len(self.check("It has the third-smallest end-to-end grade at 0.19%.")), 1)
+
+    def test_llm_typography_is_read_like_plain_text(self):
+        # From a bigger model's report: a non-breaking hyphen (U+2011) and a narrow space in "9 648" (U+202F).
+        self.assertEqual(self.check("Rank 3 has the second‑greatest turbine separation (9,648 m)."), [])
+        wrong = "Rank 3 has the farthest turbine distance (9 648 m)."      # rank 7's 9,961 m is farther
+        self.assertEqual(len(self.check(wrong)), 1)
+
+    def test_a_group_named_in_an_earlier_sentence_is_skipped(self):
+        # From a real report: "the five" means the top five from the sentence before. Every range is right.
+        text = ("Across the five, mean slope ranges from 0.401% to 0.491%, end-to-end grade from 0.024% to "
+                "0.337%, and turbine distance from 2,970 m to 9,648 m.")
+        self.assertEqual(self.check(text), [])
+
+    def test_the_five_highest_ranked_sites_is_a_group(self):
+        text = "The five highest-ranked sites show trade-offs: rank 1 sits closest to a turbine (2,970 m)."
+        self.assertEqual(self.check(text), [])          # true within ranks 1-5
+
+    def test_an_order_written_without_spaces_is_ranks_not_one_big_number(self):
+        allowed = sr.allowed_numbers(SITES, SETTINGS)
+        self.assertEqual(sr.unverified_numbers("From closest to farthest: ranks 14,10,9,15,1.", allowed), [])
+        self.assertEqual(sr.unverified_numbers("Its 95th-percentile slope is 1.01%.", allowed), [])
+
     def test_reading_out_an_order_is_not_an_extreme_claim(self):
         # From a real report: correct, but "largest" sits right before rank 3's (smallest) value.
         text = "End-to-end grades ordered from smallest to largest are ranks 3 (0.024%), 1, 8, 15 (0.602%)."

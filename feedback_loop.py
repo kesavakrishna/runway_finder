@@ -33,6 +33,7 @@ from datetime import datetime
 
 import pandas as pd
 
+import change_log
 import site_report as sr
 from agent_tuner import parse_json
 
@@ -80,6 +81,7 @@ def add(sentence, why, path=FEEDBACK_FILE, sites=None, settings=None):
              "sentence": sentence, "why": why, "sites": sites.to_dict("records"), "settings": settings,
              "diagnosis": None}
     write(path, "feedback", feedback + [entry])
+    change_log.record("feedback", f"{entry['id']} flagged: \"{sentence}\" ({why})", {"feedback": entry["id"]})
     return entry["id"]
 
 
@@ -146,6 +148,9 @@ def review(chat=None, feedback_path=FEEDBACK_FILE, lessons_path=LESSONS_FILE, re
                           "from": entry["id"], "status": "proposed"}
                 lessons.append(lesson)
                 diagnosis["lesson"] = lesson["id"]
+                change_log.record("lesson proposed", f"{lesson['id']} proposed from {entry['id']}: {text}",
+                                  {"lesson": lesson["id"], "feedback": entry["id"],
+                                   "category": fields["category"]}, by="LLM")
         entry["diagnosis"] = diagnosis
     write(feedback_path, "feedback", feedback)
     write(lessons_path, "lessons", lessons)
@@ -153,14 +158,19 @@ def review(chat=None, feedback_path=FEEDBACK_FILE, lessons_path=LESSONS_FILE, re
     return feedback, lessons
 
 
-def decide(lesson_id, status, path=LESSONS_FILE):
-    """An engineer's decision on a proposed lesson: 'approved' or 'rejected'."""
+def decide(lesson_id, status, path=LESSONS_FILE, by="engineer"):
+    """An engineer's decision on a proposed lesson: 'approved' or 'rejected'. Logged either way."""
     lessons = read(path, "lessons")
     match = [x for x in lessons if x["id"] == lesson_id]
     if not match:
         raise SystemExit(f"No lesson {lesson_id}. Lessons: {', '.join(x['id'] for x in lessons) or 'none'}")
+    before = match[0]["status"]
     match[0]["status"] = status
     write(path, "lessons", lessons)
+    effect = ("the report writer now follows it" if status == "approved"
+              else "the report writer won't use it")
+    change_log.record(f"lesson {status}", f"{lesson_id} {status}: {effect}. \"{match[0]['text']}\"",
+                      {"lesson": lesson_id, "was": before, "now": status}, by=by)
 
 
 # ============================================================================= REPORT AND COMMANDS

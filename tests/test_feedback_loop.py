@@ -10,12 +10,14 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import change_log  # noqa: E402
 import feedback_loop as fl  # noqa: E402
 import site_report as sr  # noqa: E402
 
@@ -42,6 +44,10 @@ class Loop(unittest.TestCase):
         folder = tempfile.mkdtemp()
         self.feedback = os.path.join(folder, "feedback.json")
         self.lessons = os.path.join(folder, "lessons.json")
+        self.log = os.path.join(folder, "change_log.jsonl")
+        patcher = mock.patch.object(change_log, "LOG_FILE", self.log)     # never touch the real log
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def flag(self, sentence):
         fl.add(sentence, "wrong", path=self.feedback, sites=SITES, settings={})
@@ -69,6 +75,15 @@ class Loop(unittest.TestCase):
         self.review(json.dumps({"category": "wrong scope", "lesson": "Say which sites a comparison covers."}))
         fl.decide("L1", "approved", path=self.lessons)
         self.assertIn("Say which sites a comparison covers.", sr.lessons_section(self.lessons))
+
+    def test_every_decision_is_logged(self):
+        self.flag("Rank 1 has relatively distant turbines.")
+        self.review(json.dumps({"category": "wrong scope", "lesson": "Say which sites a comparison covers."}))
+        fl.decide("L1", "approved", path=self.lessons, by="a reviewer")
+        log = change_log.entries(self.log)
+        self.assertEqual([e["kind"] for e in log], ["feedback", "lesson proposed", "lesson approved"])
+        self.assertEqual(log[-1]["by"], "a reviewer")
+        self.assertIn("now follows", log[-1]["summary"])
 
     def test_the_harness_rejects_bad_lessons(self):
         cases = {"lesson contains numbers": {"category": "other", "lesson": "Rank 7 is at 9,961 m."},

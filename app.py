@@ -3,8 +3,8 @@ The demo app: the whole project on one screen.
 Run:
   streamlit run app.py          (then open the address it prints, usually http://localhost:8501)
 
-  Screen      move the settings and the real screen re-runs (about a second): the map, the sites, and
-              the requirements check, so you can watch a requirement fail as you break it
+  Screen      move the settings and the real screen re-runs (about a second): the map, the sites, the
+              requirements check (watch a requirement fail as you break it), and any site's aerial photo
   Ask         ask the project a question; the agent answers from tools, and the checks run on its answer
   Review      flag a wrong sentence in the site report, see whether a check catches it, approve lessons
   Validation  how the screen did against real runways and bare-earth heights, before and after the fix
@@ -18,7 +18,9 @@ import pandas as pd
 import streamlit as st
 from pyproj import Transformer
 
+import aerial
 import ask_project
+import change_log
 import digital_thread as dt
 import feedback_loop as fl
 import ground_check as gc
@@ -36,7 +38,7 @@ SLIDERS = {
     "allow_rough_pct": ("Rough squares allowed under a strip (%)", 0, 10, 1),
 }
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
-                "nearest_turbine_m", "part77_penetrations"]
+                "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct"]
 STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
 
 
@@ -73,7 +75,7 @@ def requirements_panel(settings, sites):
 
 
 def ground_columns(sites):
-    """The bare-earth ground check for sites already checked in this session ('' for the rest)."""
+    """The bare-earth ground check and earthwork estimate for sites checked in this session ('' if not)."""
     checked = st.session_state.setdefault("ground", {})
     if st.button("Ground-check these sites with bare-earth data (downloads, cached)"):
         to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
@@ -81,10 +83,11 @@ def ground_columns(sites):
             for s in sites:
                 key = (s["x"], s["y"], s["strip_length_m"])
                 m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
-                checked[key] = gc.verdict(m)
+                checked[key] = (gc.verdict(m), m["earthwork_m3"] if m else "")
         except Exception as e:  # no internet, or the data service is down: say so, keep the app running
             st.warning(f"Ground check failed ({type(e).__name__}); try again when online.")
-    return [checked.get((s["x"], s["y"], s["strip_length_m"]), "") for s in sites]
+    found = [checked.get((s["x"], s["y"], s["strip_length_m"]), ("", "")) for s in sites]
+    return [f[0] for f in found], [f[1] for f in found]
 
 
 def screen_tab():
@@ -101,8 +104,20 @@ def screen_tab():
         requirements_panel(stats["settings"], sites)
     if sites:
         table = pd.DataFrame(sites)[SITE_COLUMNS]
-        table["ground_check"] = ground_columns(sites)
+        table["ground_check"], table["earthwork_m3"] = ground_columns(sites)
         st.dataframe(table, hide_index=True)
+        aerial_photo(sites)
+
+
+def aerial_photo(sites):
+    """The photo check: a person spots fences, roads and buildings the maps can't see."""
+    rank = st.selectbox("Aerial photo of site", [s["rank"] for s in sites])
+    if st.button("Show aerial photo (downloads once, then cached)"):
+        s = next(s for s in sites if s["rank"] == rank)
+        try:
+            st.image(aerial.site_photo(s["x"], s["y"], s["angle_deg"], s["strip_length_m"]))
+        except Exception as e:  # no internet, or no photo here: say so, keep the app running
+            st.warning(f"Couldn't get the photo ({type(e).__name__}: {e}).")
 
 
 # ============================================================================= ASK
@@ -186,6 +201,18 @@ def review_tab():
                 st.error(str(e))
     feedback_table()
     lessons_list()
+    change_log_table()
+
+
+def change_log_table():
+    """Every decision that changed how the project behaves, newest first (change_log.jsonl)."""
+    st.subheader("Change log")
+    rows = [{"when": e["time"], "what": e["kind"], "by": e["by"], "summary": e["summary"]}
+            for e in reversed(change_log.entries())]
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+    else:
+        st.caption("Nothing logged yet.")
 
 
 # ============================================================================= VALIDATION

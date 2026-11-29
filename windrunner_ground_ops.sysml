@@ -36,6 +36,7 @@ package WindRunnerGroundOps {
         attribute lengthM : ScalarValues::Real;
         attribute maxPointGradePct : ScalarValues::Real;
         attribute roughAreaPct : ScalarValues::Real;      // % of the strip's area steeper than maxPointGradePct
+        attribute windCoveragePct : ScalarValues::Real;   // % of hours with crosswind within the limit
         attribute endToEndGradePct : ScalarValues::Real;
     }
 
@@ -82,6 +83,15 @@ package WindRunnerGroundOps {
     // Added after validate.py tested the screen on real runways: with REQ-002 applied to EVERY point,
     // the screen rejected 31 of 35 real strips, because small height errors look like steep spots.
     // REQ-002 now says how slope is measured (over 90 m), and this allows a little rough ground.
+    // Added when real wind data (wind.py) made REQ-010 measurable. Its text used to say "within aircraft
+    // limits", which no one could check; it now names 20 knots, the FAA design value for the largest
+    // aircraft (the WindRunner's own limit isn't public). The 20 lives in wind.py; this checks the 95%.
+    requirement def <'REQ-010'> WindCoverage {
+        doc /* The airstrip shall be oriented so that the crosswind component is 20 knots or less for at least 95% of the time. */
+        subject strip : Airstrip;
+        require constraint { strip.windCoveragePct >= 95 }
+    }
+
     requirement def <'REQ-011'> RoughAreaAllowance {
         doc /* No more than 5% of the airstrip's area shall have a local grade above 1.5%. */
         subject strip : Airstrip;
@@ -146,6 +156,7 @@ package WindRunnerGroundOps {
     requirement windFarmProximity : WindFarmProximity;
     requirement suitableLandCover : SuitableLandCover;
     requirement roughAreaAllowance : RoughAreaAllowance;
+    requirement windCoverage : WindCoverage;
 
     // Traceability: each line below names the part RESPONSIBLE for meeting a requirement. The strip
     // meets the length and grade rules, the approach meets the clear-approach rule, and the site as a
@@ -159,4 +170,5 @@ package WindRunnerGroundOps {
     satisfy windFarmProximity by candidateSite;
     satisfy suitableLandCover by candidateSite;
     satisfy roughAreaAllowance by candidateSite.strip;
+    satisfy windCoverage by candidateSite.strip;
 }

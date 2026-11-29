@@ -40,3 +40,7 @@ layers_cache.npz
 # Validation downloads (recreated by validate.py)
 validation_cache/
 /feedback_report.md
+/eval_runs/
+
+# Private presentation notes
+/demo_notes.md

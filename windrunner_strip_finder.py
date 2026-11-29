@@ -44,6 +44,8 @@ import glob
 
 import numpy as np
 from scipy import ndimage
+
+import wind
 from scipy.signal import fftconvolve
 
 # ============================================================================= SETTINGS
@@ -640,8 +642,8 @@ def prepare(cache="layers_cache.npz"):
          then run() as many times as it likes with the data already in memory. agent_tuner.py does
          this for its 7 trials.
 
-    Returns a dict: dem, landcover, xs, ys (the grid), slope (computed once here), and
-    turbines as (x, y, height) in UTM meters, or None.
+    Returns a dict: dem, landcover, xs, ys (the grid), slope (computed once here), turbines as
+    (x, y, height) in UTM meters or None, and winds as (direction, speed) arrays or None.
     """
     import os
     from pyproj import Transformer
@@ -663,7 +665,24 @@ def prepare(cache="layers_cache.npz"):
         tx, ty = to_utm.transform(turbines[0], turbines[1])
         turbines_xyh = (np.asarray(tx), np.asarray(ty), turbines[2])
     return {"dem": dem, "landcover": landcover, "xs": xs, "ys": ys,
-            "slope": slope_percent(dem), "turbines": turbines_xyh}
+            "slope": slope_percent(dem), "turbines": turbines_xyh, "winds": load_winds()}
+
+
+def load_winds():
+    """Five years of hourly winds at Limon (see wind.py), or None if they can't be downloaded."""
+    try:
+        return wind.load_winds()
+    except Exception as e:  # keep going without winds: REQ-010 then shows NO DATA instead of a result
+        print("Could not load wind observations (continuing without them). Error:", e)
+        return None
+
+
+def add_wind_coverage(sites, winds):
+    """Each site's share of hours with an acceptable crosswind for its heading (REQ-010), if winds loaded."""
+    if winds is None:
+        return
+    for site in sites:
+        site["wind_coverage_pct"] = round(wind.coverage_pct(site["true_heading_deg"], *winds), 1)
 
 
 def strip_grids(dem, landcover, s, angles=ANGLES_DEG, slope=None):
@@ -698,6 +717,7 @@ def run(prep, settings=None):
                                   prep["turbines"], top_n=int(s["top_n"]), min_sep=s["min_separation_m"],
                                   max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"],
                                   length_m=s["strip_length_m"])
+    add_wind_coverage(sites, prep.get("winds"))
     stats = {
         "settings": s,
         "suitable_area_pct": round(float(suitable.mean() * 100), 2),   # share of squares that passed step 2

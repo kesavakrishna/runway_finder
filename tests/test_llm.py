@@ -163,6 +163,19 @@ class EmptyReplyGuard(unittest.TestCase):
         last = client.chat.completions.create.call_args.kwargs
         self.assertEqual(last["extra_body"], {"chat_template_kwargs": {"enable_thinking": False}})
 
+    def test_an_answer_cut_off_by_the_token_limit_is_retried_not_returned(self):
+        # From a real run: the model thought for 14,300 tokens, then hit the limit 1,700 tokens into
+        # its answer. That half-written answer used to be returned as if it were complete.
+        import llm
+        def reply(text, finish):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text),
+                                                            finish_reason=finish)])
+        cut_off, whole = reply("Rank 1: flat. Rank 2:", "length"), reply("the whole answer", "stop")
+        patcher, client = fake_openai(None, "stop")
+        client.chat.completions.create.side_effect = [cut_off, whole]
+        with patcher, mock.patch("builtins.print"):
+            self.assertEqual(llm.chat(MSG), "the whole answer")
+
     def test_a_first_try_answer_is_not_marked(self):
         import llm
         patcher, client = fake_openai("fine", "stop")

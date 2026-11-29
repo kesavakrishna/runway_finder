@@ -81,16 +81,19 @@ def chat(messages, model=DEFAULT_MODEL, temperature=0.2, max_tokens=16000, think
     attempts = [True, True, False] if thinking and fallback else [thinking]
     for i, think in enumerate(attempts):
         text, finish = one_call(client, model, messages, temperature, max_tokens, think)
-        if text:
+        # finish_reason says why the model stopped: "stop" = it finished normally, "length" = it hit
+        # max_tokens. That's running out of room whether or not it had started its answer: with
+        # text, the answer was cut off partway (seen in a real run: 14,300 thinking + 1,700 answer).
+        ran_out = finish == "length"
+        if text and not ran_out:
             _last.no_thinking = thinking and not think
             return text
-        # finish_reason says why the model stopped: "stop" = it finished normally,
-        # "length" = it hit max_tokens. No text + "length" means it ran out while still thinking.
-        if finish != "length":
+        if not ran_out:
             raise SystemExit(f"{model} returned an empty reply (finish_reason={finish!r}).")
         if i < len(attempts) - 1:
             mode = "with thinking" if attempts[i + 1] else "with thinking OFF"
-            print(f"{model} ran out of room while thinking; trying again {mode}.")
+            where = "partway through its answer" if text else "while thinking"
+            print(f"{model} ran out of room {where}; trying again {mode}.")
     raise SystemExit(f"{model} used all max_tokens={max_tokens} thinking and never wrote an answer. "
                      "Raise max_tokens in llm.py, or pick a different model with NIM_MODEL.")
 

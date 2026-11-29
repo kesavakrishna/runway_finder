@@ -131,10 +131,18 @@ def validation_headline():
 
 def site_report_headline():
     check = read("site_report.md").split("## Number check")[-1]
-    if "Every number" in check:
-        return "written by the LLM; number check passed"
-    n = re.search(r"(\d+) number\(s\)", check)
-    return f"written by the LLM; number check flagged {n.group(1) if n else 'some'} number(s) for review"
+    numbers, _, comparisons = check.partition("## Comparison check")
+    if "Every number" in numbers:
+        line = "written by the LLM; number check passed"
+    else:
+        n = re.search(r"(\d+) number\(s\)", numbers)
+        line = f"written by the LLM; number check flagged {n.group(1) if n else 'some'} number(s) for review"
+    wrong = re.search(r"(\d+) comparison\(s\)", comparisons)
+    if wrong:
+        line += f"; comparison check flagged {wrong.group(1)} wrong comparison(s)"
+    elif comparisons:
+        line += "; comparison check passed"
+    return line
 
 
 def agent_headline():

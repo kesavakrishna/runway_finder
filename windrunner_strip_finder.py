@@ -564,6 +564,13 @@ def save_outputs(dem, fits, sites, xs, ys, turbines, png="windrunner_candidates.
 
 def save_map(dem, fits, sites, xs, ys, turbines, png):
     """Draw the map layers described in save_outputs() and save it as a PNG."""
+    fig = map_figure(dem, fits, sites, xs, ys, turbines)
+    fig.savefig(png, dpi=150)
+    print("Saved", png)
+
+
+def map_figure(dem, fits, sites, xs, ys, turbines):
+    """The map as a matplotlib figure (app.py shows it on screen instead of saving it)."""
     import matplotlib.pyplot as plt
 
     extent = [xs.min(), xs.max(), ys.min(), ys.max()]
@@ -582,8 +589,8 @@ def save_map(dem, fits, sites, xs, ys, turbines, png):
     ax.set_title(f"Top {len(sites)} WindRunner strip sites (cyan, ranked by flatness)   "
                  "Light orange: anywhere a strip fits   Black: turbines", fontsize=9)
     ax.set_xlabel("UTM easting (m)"); ax.set_ylabel("UTM northing (m)")
-    fig.tight_layout(); fig.savefig(png, dpi=150)
-    print("Saved", png)
+    fig.tight_layout()
+    return fig
 
 
 def save_table(sites, csv):

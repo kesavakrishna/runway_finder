@@ -39,3 +39,4 @@ layers_cache.npz
 
 # Validation downloads (recreated by validate.py)
 validation_cache/
+/feedback_report.md

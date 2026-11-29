@@ -212,5 +212,26 @@ class TestCases(unittest.TestCase):
         self.assertEqual((accepted, rejected), ([], []))
 
 
+
+class LlmUnreachable(unittest.TestCase):
+    """A dropped connection mid-run must not lose the thread's results (it once crashed the whole step)."""
+
+    def test_the_thread_carries_on_with_the_rules_only(self):
+        import types
+        from unittest import mock
+
+        from openai import APIConnectionError
+
+        class NetworkDown(APIConnectionError):
+            def __init__(self):                       # skip the real constructor, which wants an HTTP request
+                Exception.__init__(self, "network down")
+
+        def no_network(*args, **kwargs):
+            raise NetworkDown()
+        fake_llm = types.SimpleNamespace(chat=no_network)
+        with mock.patch.dict(sys.modules, {"llm": fake_llm}),                 mock.patch.dict(os.environ, {"NVIDIA_API_KEY": "test-key"}):
+            result = dt.llm_steps(REQS, dt.parse_model(MODEL_TEXT), {r["id"]: [] for r in REQS}, use_llm=True)
+        self.assertEqual(result, ([], [], []))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

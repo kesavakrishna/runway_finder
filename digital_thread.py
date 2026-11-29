@@ -709,7 +709,9 @@ def run_screen(settings):
 def llm_steps(reqs, model, quality, use_llm):
     """
     The optional LLM part: drafted tests (checked by the harness) and rewrite suggestions.
-    Returns (accepted drafts, rejected drafts, rewrites), all empty when the LLM is off or has no key.
+    Returns (accepted drafts, rejected drafts, rewrites), all empty when the LLM is off, has no key,
+    or can't be reached. Everything the LLM adds is optional, so a dropped connection shouldn't lose
+    the rules-only results, which are already computed by then.
     """
     if use_llm:
         import llm   # importing llm loads NVIDIA_API_KEY from .env, so check for the key after this
@@ -717,8 +719,13 @@ def llm_steps(reqs, model, quality, use_llm):
     if not use_llm:
         print("Skipping LLM steps (use NVIDIA_API_KEY and drop --no-llm to enable them)")
         return [], [], []
-    drafted, rejected = llm_tests(reqs, model, llm.chat)
-    rewrites = llm_rewrites(reqs, quality, llm.chat)
+    from openai import APIConnectionError    # also covers timeouts
+    try:
+        drafted, rejected = llm_tests(reqs, model, llm.chat)
+        rewrites = llm_rewrites(reqs, quality, llm.chat)
+    except APIConnectionError as e:
+        print(f"LLM unreachable ({e}); carrying on with the rules only.")
+        return [], [], []
     print(f"LLM: {len(drafted)} test(s) accepted, {len(rejected)} rejected, "
           f"{len(rewrites)} rewrite suggestion(s)")
     return drafted, rejected, rewrites

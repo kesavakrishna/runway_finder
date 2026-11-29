@@ -2,16 +2,22 @@
 Turn the ranked site table into a written report an engineer can read.
 (Run order: step 3 in README.md, after windrunner_strip_finder.py.)
 
-THE RULE: the code computes every number; the LLM only explains and compares them.
-LLMs sometimes invent numbers that look right, so the rule is enforced in two ways:
+THE RULE: the code computes every number and every comparison; the LLM only explains them.
+LLMs sometimes invent numbers that look right, so the rule is enforced in four ways:
   1. The prompt tells the model to use only numbers from the data (see SYSTEM below).
   2. After the model writes the report, a NUMBER CHECK pulls every number out of the text and
      confirms it exists in the input data (allowing rounding and m -> km). Anything it can't
      match is listed at the bottom of the report for a person to review.
 
-The check has a blind spot: it confirms each number EXISTS in the data, not that the sentence
-uses it correctly. "Rank 3 has the steepest slope (0.678%)" passes, because 0.678 is a real
-value, even though Rank 4 is steeper. So an engineer still reads the text.
+The number check has a blind spot: it confirms each number EXISTS in the data, not that the
+sentence uses it correctly. A real report called 1,696 m "lower" than 1,649 m, and every number
+in it passed. So two more steps cover comparisons:
+  3. The code works out the comparisons itself (who is closest, highest, flattest..., and the full
+     order) and hands them to the model as facts, instead of letting it compare 15 numbers itself.
+  4. A COMPARISON CHECK flags ranges that aren't the real range, "most/least" claims whose value
+     isn't the real extreme, and "higher/lower than" claims whose numbers say the opposite.
+A vague claim with no number to test ("relatively distant turbines") still gets through, so an
+engineer still reads the text.
 
 Inputs (made by windrunner_strip_finder.py, in the same folder):
   windrunner_candidates.csv   ranked sites
@@ -78,6 +84,9 @@ Rules you must follow:
    (no claims about specific roads, towns, owners, or weather unless given).
 3. Be specific: cite site ranks and the values that support each point.
 4. Be honest about uncertainty and point out where the data cannot answer a question.
+5. For any claim that a site is the most or least of something (closest, highest, flattest...), or that one
+   value is higher or lower than another, use the "Facts computed by the code" below. Don't compare the
+   numbers yourself.
 
 Write the report in Markdown with these sections:
 ## Summary (3-4 sentences)
@@ -104,6 +113,38 @@ def load_inputs(folder="."):
     return df, settings, notes
 
 
+# The columns people compare sites by, with the words for each end: (what it is, low end, high end).
+RANKED_COLUMNS = {
+    "nearest_turbine_m": ("distance to the nearest turbine", "closest to a turbine",
+                          "farthest from turbines"),
+    "elevation_m": ("elevation", "lowest", "highest"),
+    "mean_slope_pct": ("mean slope", "flattest", "steepest"),
+    "end_to_end_grade_pct": ("end-to-end grade", "smallest grade", "largest grade"),
+    "ground_p95_slope_pct": ("roughest 5% of the ground (bare-earth)", "smoothest", "roughest"),
+}
+
+
+def ranking_facts(df):
+    """
+    The comparisons, done by the code: for each column, which site is at each end and the full order.
+    The LLM got these wrong when it had to compare 15 numbers itself (e.g. it called 1,696 m "lower"
+    than 1,649 m), so it is handed the answers instead.
+    """
+    lines = []
+    for col, (what, low, high) in RANKED_COLUMNS.items():
+        if col not in df.columns:
+            continue
+        ordered = df.sort_values([col, "rank"])
+        first, last = ordered.iloc[0], ordered.iloc[-1]
+        order = ", ".join(str(r) for r in ordered["rank"])
+        lines.append(f"- {what}: {low} is rank {first['rank']} ({first[col]:g}), {high} is rank "
+                     f"{last['rank']} ({last[col]:g}). From {low} to {high}: ranks {order}.")
+    if "ground_check" in df.columns:
+        rough = ", ".join(str(r) for r in df.loc[df["ground_check"] == "rough", "rank"]) or "none"
+        lines.append(f"- sites the ground check flags as rough: ranks {rough}.")
+    return "\n".join(lines)
+
+
 def build_messages(df, settings, notes):
     """
     Build the two messages sent to the model: the system message (rules) and one user message
@@ -119,11 +160,34 @@ def build_messages(df, settings, notes):
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)
     user = (f"Ranked candidate sites (CSV):\n{table}\n"
             f"Column meanings:\n{DATA_DICTIONARY}\n"
+            f"Facts computed by the code (use these for every most/least and higher/lower claim):\n"
+            f"{ranking_facts(df)}\n\n"
             f"Settings and summary for this run (JSON):\n{json.dumps(settings, indent=2)}\n\n"
             f"Known limitations of this screen:\n{LIMITATIONS}\n"
             f"Analyst notes from checking satellite imagery (may be empty):\n{notes or '(none)'}\n\n"
             "Write the report now.")
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEM + lessons_section()}, {"role": "user", "content": user}]
+
+
+LESSONS_FILE = "lessons.json"
+
+
+def approved_lessons(path=LESSONS_FILE):
+    """The lessons an engineer approved through feedback_loop.py. Proposed or rejected ones never count."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        lessons = json.load(f)["lessons"]
+    return [x["text"] for x in lessons if x["status"] == "approved"]
+
+
+def lessons_section(path=LESSONS_FILE):
+    """Approved lessons as extra rules for the system message ('' if there are none)."""
+    lessons = approved_lessons(path)
+    if not lessons:
+        return ""
+    rules = "\n".join(f"- {text}" for text in lessons)
+    return f"\nLessons from engineer review of earlier reports (follow these too):\n{rules}\n"
 
 
 # ============================================================================= THE NUMBER CHECK
@@ -196,26 +260,131 @@ def unverified_numbers(text, allowed):
     return bad
 
 
-def main():
-    """Load the inputs, ask the model for the report, check its numbers, and save site_report.md."""
-    df, settings, notes = load_inputs()
-    print(f"Writing a report for {len(df)} sites with {llm.DEFAULT_MODEL} ...")
-    report = llm.chat(build_messages(df, settings, notes), temperature=0.2)
+# ============================================================================= THE COMPARISON CHECK
+# The number check's blind spot is a real number used in a wrong comparison. This check catches two
+# kinds of those, using the same table:
+#   a range that isn't the real range   "turbines from 1,465 m to 9,961 m" (the closest is 1,006 m)
+#   a backwards comparison              "1,696 m ... lower than 1,649 m"
+# It can't check a claim with no numbers in it ("rank 1 has the greatest clearance"); the facts
+# handed to the model are what prevent those.
+VALUE = r"(\d[\d,]*(?:\.\d+)?)\s?(%|km|m)(?![a-z])"       # a number WITH a unit: 1,649.4 m or 0.401%
+VALUE_RE = re.compile(VALUE)
+RANGE_RE = re.compile(rf"\b(?:from|between)\s+{VALUE}(?:\s*\(ranks?[^)]*\))?\s+(?:to|and)\s+{VALUE}", re.I)
+# "Most/least" words, and whether they mean the low or the high end of a column. "nearest" is left out
+# on purpose: "nearest turbine 2,970 m" is the column's name, not a claim.
+LOWEST_WORDS = ("closest", "lowest", "flattest", "smallest", "smoothest", "least", "shortest")
+HIGHEST_WORDS = ("farthest", "furthest", "most distant", "highest", "steepest", "largest", "roughest",
+                 "greatest", "longest")
+# The word, up to 4 more words ("lowest end-to-end grade"), then the value, as in "(0.19%)".
+EXTREME_WORDS = "|".join(LOWEST_WORDS + HIGHEST_WORDS)
+EXTREME_RE = re.compile(rf"\b({EXTREME_WORDS})\b(?:\s+[\w-]+){{0,4}}\s*\(?{VALUE}", re.I)
+LOWER_WORDS = ("lower", "smaller", "less", "fewer", "closer", "shorter", "flatter", "smoother")
+HIGHER_WORDS = ("higher", "larger", "greater", "more", "farther", "further", "longer", "steeper", "rougher")
+COMPARISON_RE = re.compile(r"\b(" + "|".join(LOWER_WORDS + HIGHER_WORDS) + r")\b(.*?)\bthan\b(.*)", re.I)
+CLAUSE_RE = re.compile(r"(?<=[.;:,])\s+")    # clauses end at ". " "; " ": " ", " (not the comma in 1,649)
 
+
+def same_value(raw, value):
+    """True if a number as written ("0.5", "2,970") matches a data value, allowing for its rounding."""
+    decimals = len(raw.split(".")[1]) if "." in raw else 0
+    return abs(float(raw.replace(",", "")) - value) <= 0.5 * 10 ** (-decimals) + 1e-9
+
+
+def wrong_range(text, df):
+    """Ranges like 'from A to B' where A and B are one column's values but not its lowest and highest."""
+    bad = []
+    for m in RANGE_RE.finditer(text):
+        a, b = m.group(1), m.group(3)
+        for col in RANKED_COLUMNS:
+            values = df[col].dropna() if col in df.columns else []
+            both_in_column = any(same_value(a, v) for v in values) and any(same_value(b, v) for v in values)
+            if both_in_column and not (same_value(a, values.min()) and same_value(b, values.max())):
+                bad.append((m.group(), f"the real range of {col} is {values.min():g} to {values.max():g}"))
+                break
+    return bad
+
+
+def backwards_comparison(clause):
+    """True if a clause like 'A ... lower than B' has numbers that say the opposite (same units only)."""
+    m = COMPARISON_RE.search(clause)
+    if not m:
+        return False
+    word = m.group(1).lower()
+    left = VALUE_RE.findall(clause[:m.start(3)].rsplit("than", 1)[0])
+    right = VALUE_RE.findall(m.group(3))
+    pairs = [(float(a.replace(",", "")), float(b.replace(",", "")))
+             for a, unit_a in left for b, unit_b in right if unit_a == unit_b]
+    if not pairs:
+        return False
+    holds = all(a < b for a, b in pairs) if word in LOWER_WORDS else all(a > b for a, b in pairs)
+    return not holds
+
+
+def wrong_extremes(text, df):
+    """
+    Claims like 'the most distant turbine (9,648 m)' where the value isn't that column's extreme.
+    A value found in several columns only counts as wrong if it's the extreme of none of them.
+    Claims limited to a group ("among the top four") are skipped: the group can't be known for sure.
+    """
+    bad = []
+    for clause in CLAUSE_RE.split(text):
+        if "among" in clause.lower():
+            continue
+        for m in EXTREME_RE.finditer(clause):
+            word, raw = m.group(1).lower(), m.group(2)
+            ends = []          # the end this claim names, for each column holding the value
+            for col in RANKED_COLUMNS:
+                values = df[col].dropna() if col in df.columns else []
+                if any(same_value(raw, v) for v in values):
+                    ends.append((col, values.min() if word in LOWEST_WORDS else values.max()))
+            if ends and not any(same_value(raw, end) for _, end in ends):
+                col, end = ends[0]
+                bad.append((m.group(), f"the {word} {col} is {end:g}"))
+    return bad
+
+
+def wrong_comparisons(text, df):
+    """Every wrong range, extreme and backwards comparison in the report, as (part, why) pairs."""
+    bad = wrong_range(text, df) + wrong_extremes(text, df)
+    for clause in CLAUSE_RE.split(text):
+        if backwards_comparison(clause):
+            bad.append((clause.strip(), "the numbers say the opposite"))
+    return bad
+
+
+def check_sections(report, df, settings, notes):
+    """The number check and the comparison check, as the text that goes under the report."""
     bad = unverified_numbers(report, allowed_numbers(df, settings, notes))
-    # The report is saved even when numbers fail: the check FLAGS them for a person to review,
-    # it doesn't block the report.
     check = "\n\n---\n## Number check\n"
     if bad:
         check += (f"{len(bad)} number(s) in this report could not be matched to the input data. "
                   "Review them before trusting the report:\n\n")
         check += "\n".join(f"- **{n}** in: \"...{ctx}...\"" for n, ctx in bad)
     else:
-        check += "Every number in this report matches a value in the input data (allowing rounding and m to km)."
+        check += ("Every number in this report matches a value in the input data "
+                  "(allowing rounding and m to km).")
+    wrong = wrong_comparisons(report, df)
+    check += "\n\n## Comparison check\n"
+    if wrong:
+        check += f"{len(wrong)} comparison(s) in this report contradict the data:\n\n"
+        check += "\n".join(f"- \"{part}\": {why}" for part, why in wrong)
+    else:
+        check += "No range or higher/lower comparison in this report contradicts the data."
+    return check, len(bad), len(wrong)
 
+
+def main():
+    """Load the inputs, ask the model for the report, check its numbers, and save site_report.md."""
+    df, settings, notes = load_inputs()
+    print(f"Writing a report for {len(df)} sites with {llm.DEFAULT_MODEL} ...")
+    report = llm.chat(build_messages(df, settings, notes), temperature=0.2)
+
+    # The report is saved even when a check fails: the checks FLAG problems for a person to review,
+    # they don't block the report.
+    check, n_bad, n_wrong = check_sections(report, df, settings, notes)
     with open("site_report.md", "w", encoding="utf-8") as f:
         f.write("# WindRunner airstrip screen: site report\n\n" + report + check + "\n")
-    print("Saved site_report.md", "-", f"{len(bad)} unverified number(s)" if bad else "number check passed")
+    print(f"Saved site_report.md - {n_bad} unverified number(s), {n_wrong} wrong comparison(s)")
 
 
 if __name__ == "__main__":

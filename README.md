@@ -26,6 +26,10 @@ The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typ
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
 | `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports)? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
+| `project_data.py` | The data layer: one place to read every source (requirements, model, sites, validation, the agent's trials, the surrogate's runs), each with the file it came from and when that file was last written. |
+| `ask_project.py` | Ask the project a question in plain English. An agent answers by calling tools built on the data layer (or by running the real screen for a what-if), so the code computes every fact. The harness refuses unknown tools, limits the steps, checks every number in the answer against the tool results, and lists the sources it used. |
+| `feedback_loop.py` | Turns reviewer feedback into tests and lessons. A flagged sentence is saved with its data and re-checked on every test run; if no check catches it, the LLM proposes one general lesson, which reaches the report writer only after an engineer approves it (`lessons.json`). |
+| `app.py` | The demo app (Streamlit): the screen with live sliders and requirements check, the ask agent, the review loop, and the validation scores, on one page. |
 | `llm.py` | Small helper for NVIDIA NIM (OpenAI-compatible API). |
 | `run_all.py` | Runs every step below in order with one command, then prints a summary of what worked. |
 | `build_report.py` | Gathers the latest output of every step into one file, `project_report.md`, with an at-a-glance summary at the top. Runs automatically as the last step of `run_all.py`. |
@@ -33,12 +37,25 @@ The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typ
 ## Setup
 
 ```
-pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matplotlib pyproj requests pandas openai python-dotenv scikit-learn
+pip install pystac-client planetary-computer odc-stac rioxarray numpy scipy matplotlib pyproj requests pandas openai python-dotenv scikit-learn streamlit
 ```
 
 - Turbines: download the CSV zip from https://energy.usgs.gov/uswtdb/data/, unzip it, and put the `.csv` in this folder.
 - LLM: get a free key at https://build.nvidia.com and put it in a `.env` file in this folder:
   `NVIDIA_API_KEY=nvapi-...` (or set it in your terminal, which takes priority over `.env`).
+
+## The app
+
+```
+streamlit run app.py
+```
+
+Opens in the browser (usually http://localhost:8501). **Screen**: move the settings and the real screen
+re-runs in about a second, with the map, the sites, and the requirements check (drag the turbine clearance
+below 1,000 m and REQ-005 turns red). **Ask**: ask the project a question; the agent answers from tools and
+the checks run on its answer. **Review**: flag a wrong sentence in the site report, see whether a check
+catches it, and approve or reject proposed lessons. **Validation**: the before/after scores. Run
+`run_all.py` once first; the Ask and Review tabs need the LLM key.
 
 ## Run everything with one command
 
@@ -71,18 +88,25 @@ Without an API key, the LLM steps are skipped automatically.
 7. `python validate.py` checks the screen against real runways and bare-earth heights (downloads are cached in
    `validation_cache/`), then writes `validation_report.md`, `validation_runways.csv`, `validation_picks.csv`.
 
+Ask and review (both use the LLM):
+
+- `python ask_project.py "Which rough sites are within 2 km of a turbine?"`
+- `python feedback_loop.py add "<sentence>" "<why it's wrong>"`, then `python feedback_loop.py review`, then
+  `python feedback_loop.py approve L1` (or `reject L1`). `feedback_report.md` shows what was caught and learned.
+
 ## Example outputs
 
 Fixed copies from one run with default settings, in `examples/`. LLM output varies from run to run.
 
 - [`project_report.md`](examples/project_report.md): **start here.** Everything below in one file, with an
   at-a-glance table, all three maps and charts, and the caveats.
-- [`site_report.md`](examples/site_report.md): the LLM-written site report. It names the 4 sites the ground
-  check flagged, and the number check passed, but three comparisons are wrong: it gives rank 10's 1,465 m as
-  the closest turbine (rank 14's 1,006 m is closer), says ranks 1 and 2 have the **greatest** turbine clearance
-  (rank 1 has the least of the four it compares), and calls 1,696 m and 1,686 m **lower** than 1,649 m. The
-  check confirms every number exists in the data, not that each sentence compares them correctly, so an
-  engineer still reviews the text.
+- [`site_report.md`](examples/site_report.md): the LLM-written site report, with its two checks at the bottom.
+  An earlier report passed the number check but made three wrong comparisons (it called 1,696 m "lower" than
+  1,649 m, for one). Now the code works out every ranking and hands it to the LLM, and a comparison check
+  flags wrong ranges, wrong "most/least" claims and backwards "higher/lower" claims; those old reports are
+  kept as test cases in `tests/fixtures/`. This one passes both checks. One vague phrase still gets through,
+  because there's no number to test: it calls rank 1's turbine at 2,970 m "relatively distant", but it's the
+  closest of the top 5. So an engineer still reads the text.
 - [`agent_summary.md`](examples/agent_summary.md): the agent's allowed ranges and the requirement behind each,
   every trial it ran with its reasoning, its pick, and the digital thread's requirements check of that pick.
 - [`thread_report.md`](examples/thread_report.md): the digital thread report: requirement quality, model-vs-text
@@ -168,7 +192,7 @@ through their APIs and also link to PLM (part and configuration data) and to sim
 
 The code computes every number. The LLM only decides what to try next, drafts tests and rewrites, and
 explains the trade-offs, and the harness checks its work: settings are clamped to the ranges the requirements allow, repeated or
-malformed proposals are rejected, report numbers are verified against the data, and drafted tests that cite
+malformed proposals are rejected, report numbers and comparisons are verified against the data, and drafted tests that cite
 unknown requirements or leave out a threshold are rejected. LLM rewrites are suggestions for an engineer to approve.
 The surrogate model follows the same rule: it only predicts, it's scored on runs it never saw, and its
 trade-study answers are checked against the real screen. And so does the screen itself: `validate.py` tests

@@ -1,0 +1,92 @@
+"""
+The project's data layer: one place to read everything the project knows, and where each piece came from.
+
+WHY
+  Each script writes its own files: the screen writes the sites, the digital thread writes the
+  traceability matrix, validate.py writes the validation results, and so on. Anything that wants to
+  answer a question across them (the "ask the project" agent, the app) would otherwise need to know
+  every file name and format. This module is the single door: ask for a source by name, get the
+  data back with its file and the time that file was last written, so a stale answer is visible.
+
+  At Radia's scale the same idea would sit over Jama (requirements), a SysML tool, GIS layers,
+  simulation results and PLM. The hard parts are the same as here, just bigger: shared names
+  across tools (digital_thread.ATTRIBUTE_MAP), knowing how fresh each number is, and having code,
+  not the LLM, compute the answers.
+
+Use:
+  import project_data as pdata
+  pdata.load("sites")          # a DataFrame
+  pdata.source("sites")        # {"file": ..., "about": ..., "updated": "2026-11-28 14:03"}
+  pdata.catalog()              # every source, with whether it exists and when it was updated
+"""
+
+import json
+import os
+from datetime import datetime
+
+import pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Every source: (file, what it is, the command that makes it).
+SOURCES = {
+    "sites": ("windrunner_candidates.csv", "the screen's ranked sites, with the bare-earth ground check",
+              "python windrunner_strip_finder.py && python ground_check.py"),
+    "run_settings": ("run_settings.json", "the settings and summary numbers of that screen run",
+                     "python windrunner_strip_finder.py"),
+    "requirements": ("requirements.json", "the requirement texts (stands in for a tool such as Jama)",
+                     "(an input file)"),
+    "model": ("windrunner_ground_ops.sysml", "the system model (stands in for a SysML tool)",
+              "(an input file)"),
+    "traceability": ("traceability.csv", "the digital thread's matrix: requirement -> model -> result",
+                     "python digital_thread.py"),
+    "validation_runways": ("validation_runways.csv", "35 real runways checked with the screen's rules",
+                           "python validate.py"),
+    "validation_picks": ("validation_picks.csv", "the screen's picks re-measured with bare-earth heights",
+                         "python validate.py"),
+    "agent_trace": ("agent_trace.json", "every trial the tuning agent ran, and its pick",
+                    "python agent_tuner.py"),
+    "surrogate_runs": ("surrogate_runs.csv", "the screen runs the surrogate model was trained on",
+                       "python surrogate_model.py"),
+    "site_report": ("site_report.md", "the LLM-written site report, with its number and comparison checks",
+                    "python site_report.py"),
+    "validation_report": ("validation_report.md", "the full validation report", "python validate.py"),
+    "feedback": ("feedback.json", "sentences reviewers flagged, with the data each was written from",
+                 'python feedback_loop.py add "<sentence>" "<why>"'),
+    "lessons": ("lessons.json", "lessons proposed from feedback, and the engineer's decision on each",
+                "python feedback_loop.py review"),
+}
+TIME_FORMAT = "%Y-%m-%d %H:%M"
+
+
+def path(name):
+    if name not in SOURCES:
+        raise KeyError(f"unknown source {name!r}; known sources: {', '.join(SOURCES)}")
+    return os.path.join(HERE, SOURCES[name][0])
+
+
+def source(name):
+    """Where a source comes from and how fresh it is ('updated' is None if the file doesn't exist yet)."""
+    file, about, command = SOURCES[name]
+    p = path(name)
+    updated = datetime.fromtimestamp(os.path.getmtime(p)).strftime(TIME_FORMAT) if os.path.exists(p) else None
+    return {"name": name, "file": file, "about": about, "made_by": command, "updated": updated}
+
+
+def catalog():
+    """Every source the project has, for showing a person (or an agent) what can be asked about."""
+    return [source(name) for name in SOURCES]
+
+
+def load(name):
+    """
+    The contents of one source: a DataFrame for .csv, a dict for .json, text for anything else.
+    A missing file raises FileNotFoundError naming the command that makes it.
+    """
+    p = path(name)
+    if not os.path.exists(p):
+        raise FileNotFoundError(f"{SOURCES[name][0]} doesn't exist yet; run: {SOURCES[name][2]}")
+    if p.endswith(".csv"):
+        return pd.read_csv(p)
+    with open(p, encoding="utf-8") as f:
+        return json.load(f) if p.endswith(".json") else f.read()

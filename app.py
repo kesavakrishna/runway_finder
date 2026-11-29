@@ -1,0 +1,218 @@
+"""
+The demo app: the whole project on one screen.
+Run:
+  streamlit run app.py          (then open the address it prints, usually http://localhost:8501)
+
+  Screen      move the settings and the real screen re-runs (about a second): the map, the sites, and
+              the requirements check, so you can watch a requirement fail as you break it
+  Ask         ask the project a question; the agent answers from tools, and the checks run on its answer
+  Review      flag a wrong sentence in the site report, see whether a check catches it, approve lessons
+  Validation  how the screen did against real runways and bare-earth heights, before and after the fix
+
+The app computes nothing itself: it reads through project_data.py (the data layer) or calls the
+project's own code. The Ask and Review tabs need the LLM (NVIDIA_API_KEY); the rest works offline.
+"""
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import streamlit as st
+from pyproj import Transformer
+
+import ask_project
+import digital_thread as dt
+import feedback_loop as fl
+import ground_check as gc
+import project_data as pdata
+import windrunner_strip_finder as w
+
+# The sliders: setting -> (label, lowest, highest, step). A float step makes a decimal slider.
+SLIDERS = {
+    "max_slope_pct": ("Max slope per 30 m square (%)", 0.8, 2.0, 0.1),
+    "min_separation_m": ("Min separation between sites (m)", 2000, 10000, 500),
+    "max_dist_to_turbine_m": ("Max distance to a turbine (m)", 3000, 20000, 1000),
+    "min_turbine_clearance_m": ("Min clearance from a turbine (m)", 500, 3000, 100),
+    "strip_length_m": ("Strip length (m)", 1500, 3500, 50),
+    "smooth_squares": ("Smooth heights over N x N squares (1 = off)", 1, 5, 2),
+    "allow_rough_pct": ("Rough squares allowed under a strip (%)", 0, 10, 1),
+}
+SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
+                "nearest_turbine_m", "part77_penetrations"]
+STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
+
+
+# ============================================================================= THE SCREEN
+@st.cache_resource(show_spinner="Loading the maps (once)...")
+def prepared():
+    return w.prepare()
+
+
+@st.cache_data(show_spinner="Running the screen...")
+def run_screen(settings_items):
+    """The real screen. Cached per settings, so going back to earlier settings is instant."""
+    sites, stats, fits = w.run(prepared(), dict(settings_items))
+    return sites, stats, fits
+
+
+def settings_sidebar():
+    st.sidebar.header("Screen settings")
+    settings = {}
+    for key, (label, lo, hi, step) in SLIDERS.items():
+        start = type(step)(w.DEFAULT_SETTINGS[key])
+        settings[key] = st.sidebar.slider(label, lo, hi, start, step, key=key)
+    st.sidebar.caption("Defaults come from the screen; the requirements panel shows what each change breaks.")
+    return settings
+
+
+def requirements_panel(settings, sites):
+    """The digital thread's check of this exact run: every modeled requirement, pass or fail."""
+    model = dt.parse_model(pdata.load("model"))
+    st.subheader("Requirements check")
+    for rid, (status, detail) in sorted(dt.check_run(model, settings, sites).items()):
+        color = STATUS_COLOR.get(status, "gray")
+        st.markdown(f"**{rid}** :{color}[{status}]: {detail}")
+
+
+def ground_columns(sites):
+    """The bare-earth ground check for sites already checked in this session ('' for the rest)."""
+    checked = st.session_state.setdefault("ground", {})
+    if st.button("Ground-check these sites with bare-earth data (downloads, cached)"):
+        to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+        try:
+            for s in sites:
+                key = (s["x"], s["y"], s["strip_length_m"])
+                m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
+                checked[key] = gc.verdict(m)
+        except Exception as e:  # no internet, or the data service is down: say so, keep the app running
+            st.warning(f"Ground check failed ({type(e).__name__}); try again when online.")
+    return [checked.get((s["x"], s["y"], s["strip_length_m"]), "") for s in sites]
+
+
+def screen_tab():
+    settings = settings_sidebar()
+    sites, stats, fits = run_screen(tuple(sorted(settings.items())))
+    prep = prepared()
+    left, right = st.columns([3, 2])
+    with left:
+        fig = w.map_figure(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"])
+        st.pyplot(fig)
+        plt.close(fig)
+    with right:
+        st.metric("Sites found", stats["n_sites"])
+        requirements_panel(stats["settings"], sites)
+    if sites:
+        table = pd.DataFrame(sites)[SITE_COLUMNS]
+        table["ground_check"] = ground_columns(sites)
+        st.dataframe(table, hide_index=True)
+
+
+# ============================================================================= ASK
+def show_answer(result):
+    st.write(result["answer"])
+    for number, context in result["unverified_numbers"]:
+        st.warning(f"Number check: {number} isn't in any tool result (...{context}...)")
+    for part, why in result["wrong_comparisons"]:
+        st.warning(f"Comparison check: \"{part}\": {why}")
+    with st.expander("How this was answered"):
+        for c in result["calls"]:
+            st.code(f"{c['tool']}({c['args']})", language=None)
+        for s in result["sources"]:
+            st.caption(f"Source: {s['file']}, updated {s['updated']}")
+        if not result["unverified_numbers"] and not result["wrong_comparisons"]:
+            st.caption("Every number in the answer came from a tool result.")
+
+
+def ask_tab():
+    st.caption("The agent answers by calling tools on the project's data; it computes nothing itself. "
+               "Try: \"Which rough sites are within 2 km of a turbine?\"")
+    history = st.session_state.setdefault("chat", [])
+    question = st.chat_input("Ask about the project")
+    if question:
+        with st.spinner("The agent is calling tools..."):
+            history.append((question, ask_project.ask(question)))
+    for q, result in history:
+        st.chat_message("user").write(q)
+        with st.chat_message("assistant"):
+            show_answer(result)
+
+
+# ============================================================================= REVIEW
+def flag_form():
+    with st.form("flag", clear_on_submit=True):
+        sentence = st.text_area("A sentence from the report that's wrong")
+        why = st.text_input("Why it's wrong")
+        if st.form_submit_button("Flag it") and sentence and why:
+            st.success(f"Saved as {fl.add(sentence, why)}. Diagnose it below.")
+
+
+def feedback_table():
+    rows = []
+    for e in fl.read(fl.FEEDBACK_FILE, "feedback"):
+        d = e["diagnosis"] or {}
+        caught = " and ".join(d.get("caught_by") or [])
+        outcome = f"caught by the {caught}" if caught else (d.get("category") or "not diagnosed yet")
+        rows.append({"id": e["id"], "sentence": e["sentence"], "why": e["why"], "diagnosis": outcome})
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+
+
+def lessons_list():
+    st.subheader("Lessons")
+    lessons = fl.read(fl.LESSONS_FILE, "lessons")
+    if not lessons:
+        st.caption("None yet: lessons are proposed only for mistakes no check catches.")
+    for x in lessons:
+        st.markdown(f"**{x['id']}** ({x['status']}): {x['text']}")
+        if x["status"] == "proposed":
+            yes, no = st.columns(8)[:2]
+            if yes.button("Approve", key=f"approve-{x['id']}"):
+                fl.decide(x["id"], "approved")
+                st.rerun()
+            if no.button("Reject", key=f"reject-{x['id']}"):
+                fl.decide(x["id"], "rejected")
+                st.rerun()
+
+
+def review_tab():
+    st.caption("Every flagged sentence becomes a permanent test. If no check catches it, the LLM proposes "
+               "one lesson, which reaches the report writer only if you approve it.")
+    with st.expander("The current site report"):
+        st.markdown(pdata.load("site_report"))
+    flag_form()
+    if st.button("Diagnose new feedback"):
+        with st.spinner("Checking, and asking the LLM about anything no check catches..."):
+            try:
+                fl.review()
+            except SystemExit as e:      # llm.py stops with a message when the key or the model fails
+                st.error(str(e))
+    feedback_table()
+    lessons_list()
+
+
+# ============================================================================= VALIDATION
+def validation_tab():
+    numbers = ask_project.tool_validation()
+    rows = [{"": label, "Before the fix": numbers["before"][key], "After": numbers["after"][key]}
+            for label, key in [("Real runways accepted (terrain only)", "runways_accepted_terrain_only"),
+                               ("Real runways accepted (all rules)", "runways_accepted_all_rules"),
+                               ("Sites picked near Limon", "sites_picked"),
+                               ("Picks as flat as a real runway", "picks_as_flat_as_a_real_runway")]]
+    st.caption(f"{numbers['runways_tested']} real runways on the eastern Colorado plains, and every pick "
+               "re-measured with USGS bare-earth heights.")
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+    with st.expander("The full validation report"):
+        st.markdown(pdata.load("validation_report"))
+
+
+def main():
+    st.set_page_config(page_title="WindRunner airstrip screen", layout="wide")
+    st.title("WindRunner airstrip screen")
+    tabs = st.tabs(["Screen", "Ask", "Review", "Validation"])
+    for tab, show in zip(tabs, [screen_tab, ask_tab, review_tab, validation_tab]):
+        with tab:
+            try:
+                show()
+            except FileNotFoundError as e:     # a step hasn't been run yet: say which, keep the other tabs
+                st.info(str(e))
+
+
+main()

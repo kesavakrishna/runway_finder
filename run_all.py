@@ -7,7 +7,8 @@ Run the whole project with one command, in the README's order:
   4. Digital thread      digital_thread.py            ~10 s without the LLM, ~3-4 min with it
   5. Surrogate (ML)      surrogate_model.py           ~10 min the first time, under a minute after that
                                                       (its simulation runs are saved and reused)
-  6. Combined report     build_report.py              ~1 s: every step's results in one file, project_report.md
+  6. Combined report     build_report.py              ~1 s: every step's results in one file
+                                                      (project_report.md)
 
 Each step runs as its own program, exactly as if you typed "python <script>" yourself, so one
 step failing doesn't stop the rest. A summary table at the end shows what worked.
@@ -27,7 +28,9 @@ import subprocess
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))     # the project folder; every script reads its inputs here
+# The project folder; every script reads its inputs here.
+HERE = os.path.dirname(os.path.abspath(__file__))
+BANNER = "=" * 90      # the line printed above and below each step's heading
 
 # The steps, in order. For each one:
 #   args     what comes after "python" on the command line
@@ -118,48 +121,67 @@ def fmt_time(seconds):
 
 
 def main():
+    args = parse_args()
+    use_llm = not args.no_llm and llm_available()
+    if not args.no_llm and not use_llm:
+        print("No NVIDIA_API_KEY found (in .env or the terminal), so the LLM steps will be skipped.\n")
+    steps, skipped = plan(use_llm, args.skip_ml, args.tests)
+    print_plan(steps, skipped)
+    if args.dry_run:
+        return
+    results = run_steps(steps)
+    failed = print_summary(steps, skipped, results)
+    sys.exit(1 if failed else 0)
+
+
+def parse_args():
     ap = argparse.ArgumentParser(description="Run the whole project in order.")
     ap.add_argument("--no-llm", action="store_true", help="skip the LLM steps (offline, fast)")
     ap.add_argument("--skip-ml", action="store_true", help="skip the surrogate model")
     ap.add_argument("--tests", action="store_true", help="run the test suite at the end")
     ap.add_argument("--dry-run", action="store_true", help="show the plan without running anything")
-    args = ap.parse_args()
+    return ap.parse_args()
 
-    use_llm = not args.no_llm and llm_available()
-    if not args.no_llm and not use_llm:
-        print("No NVIDIA_API_KEY found (in .env or the terminal), so the LLM steps will be skipped.\n")
-    steps, skipped = plan(use_llm, args.skip_ml, args.tests)
 
+def print_plan(steps, skipped):
     print("Plan:")
     for i, step in enumerate(steps, 1):
         limit = f"  (stopped after {step['limit']} min if stuck)" if step["limit"] else ""
         print(f"  {i}. {step['name']:22s} python {' '.join(step['args'])}{limit}")
     for name, reason in skipped:
         print(f"  -  {name:22s} skipped ({reason})")
-    if args.dry_run:
-        return
 
+
+def run_steps(steps):
+    """Run the steps in order. Returns [(step, result text, seconds)] for the steps that ran."""
     results = []
     for i, step in enumerate(steps, 1):
-        print(f"\n{'=' * 90}\n[{i}/{len(steps)}] {step['name']}: python {' '.join(step['args'])}\n{'=' * 90}", flush=True)
+        heading = f"[{i}/{len(steps)}] {step['name']}: python {' '.join(step['args'])}"
+        print(f"\n{BANNER}\n{heading}\n{BANNER}", flush=True)
         result, seconds = run_step(step)
         results.append((step, result, seconds))
         if i == 1 and result != "OK":
             # Everything after step 1 needs the same map data, so if it can't run, nothing else can.
             print("\nThe GIS screen failed, and every other step needs its data, so stopping here.")
             break
+    return results
 
-    print(f"\n{'=' * 90}\nSummary\n{'=' * 90}")
+
+def print_summary(steps, skipped, results):
+    """The table at the end: what worked, what failed, what never ran. Returns what didn't finish."""
+    not_run = steps[len(results):]
+    print(f"\n{BANNER}\nSummary\n{BANNER}")
     for step, result, seconds in results:
         print(f"  {result:14s} {step['name']:22s} {fmt_time(seconds):>8s}   {step['outputs']}")
-    for step in steps[len(results):]:
+    for step in not_run:
         print(f"  {'not run':14s} {step['name']}")
     for name, reason in skipped:
         print(f"  {'skipped':14s} {name:22s} {'':8s}   ({reason})")
-    failed = [s["name"] for s, r, _ in results if r != "OK"] + [s["name"] for s in steps[len(results):]]
+    failed = [s["name"] for s, r, _ in results if r != "OK"] + [s["name"] for s in not_run]
     if failed:
-        print(f"\nNot everything finished: {', '.join(failed)}. Scroll up to that step's output for the reason.")
-    sys.exit(1 if failed else 0)
+        print(f"\nNot everything finished: {', '.join(failed)}. "
+              "Scroll up to that step's output for the reason.")
+    return failed
 
 
 if __name__ == "__main__":

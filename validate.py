@@ -26,11 +26,12 @@ LIMITS
   - It's a small sample (a few dozen runways), and OurAirports' coordinates can be off. Runways
     whose end coordinates disagree with their listed length are left out of the score and listed.
   - The fix was chosen by looking at these same runways, so check 1's "after" score is a little
-    optimistic. Check 2 is the guard against having loosened too far.
+    optimistic. So check 1 is repeated on a held-out set it never saw (western Kansas and
+    Nebraska). Check 2 is the guard against having loosened too far.
   - 3DEP's 10 m data doesn't cover every runway; those are left out of the yardstick.
   - The turbine and approach rules aren't tested here: real airports weren't built near turbines.
 
-Outputs: validation_report.md, validation_runways.csv, validation_picks.csv
+Outputs: validation_report.md, validation_runways.csv, validation_heldout.csv, validation_picks.csv
          (downloads are cached in validation_cache/)
 Run:
   python validate.py
@@ -47,6 +48,10 @@ OURAIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/"
 CACHE_DIR = "validation_cache"
 REGION = "US-CO"
 WEST_EDGE_LON = -104.3      # east of here is the high plains: the same kind of land as the study area
+# A held-out set the fix was never tuned on: the same high plains, in the next states east. West of
+# 101 W, so the screen's map projection (UTM zone 13) still measures lengths to within 0.2%.
+HELD_OUT_REGIONS = ("US-KS", "US-NE")
+HELD_OUT_EAST_EDGE_LON = -101.0
 SKIP_TYPES = ("heliport", "closed", "seaplane_base", "balloonport")
 FT_TO_M = 0.3048
 MIN_RUNWAY_M = 450          # shorter strips are only a few 30 m squares long, too few to test fairly
@@ -83,12 +88,13 @@ def cached_download(name):
     return path
 
 
-def load_runways():
-    """Open runways on the eastern Colorado plains with both end coordinates known."""
+def load_runways(regions=(REGION,), west_edge=WEST_EDGE_LON, east_edge=180.0):
+    """Open runways in `regions` between the two longitudes, with both end coordinates known.
+    The defaults are the eastern Colorado plains, the set the fix was tuned on."""
     import pandas as pd
     airports = pd.read_csv(cached_download("airports.csv"), low_memory=False)
     runways = pd.read_csv(cached_download("runways.csv"), low_memory=False)
-    in_region = (airports.iso_region == REGION) & (airports.longitude_deg > WEST_EDGE_LON)
+    in_region = airports.iso_region.isin(regions) & airports.longitude_deg.between(west_edge, east_edge)
     airports = airports[in_region & ~airports.type.isin(SKIP_TYPES)]
     df = runways.merge(airports[["ident", "name"]], left_on="airport_ident", right_on="ident")
     ends = ["le_latitude_deg", "le_longitude_deg", "he_latitude_deg", "he_longitude_deg"]
@@ -229,14 +235,18 @@ def main():
     print(f"Check 1: {len(runways)} real runways")
     results = [check_runway(row, to_utm, to_lonlat) for _, row in runways.iterrows()]
     ruler = yardstick(results)
+    held_out = load_runways(HELD_OUT_REGIONS, -180.0, HELD_OUT_EAST_EDGE_LON)
+    print(f"Check 1 again, on {len(held_out)} held-out runways (Kansas and Nebraska)")
+    held_out = [check_runway(row, to_utm, to_lonlat) for _, row in held_out.iterrows()]
     print("Check 2: the screen's picks, before and after the fix")
     prep = w.prepare()
     picks = {name: check_picks(prep, settings, to_lonlat) for name, settings in OPTIONS.items()}
     pd.json_normalize(results).to_csv("validation_runways.csv", index=False)
+    pd.json_normalize(held_out).to_csv("validation_heldout.csv", index=False)
     pick_rows = [{"option": name, **p} for name, rows in picks.items() for p in rows]
     pd.json_normalize(pick_rows).to_csv("validation_picks.csv", index=False)
-    validation_report.write(results, picks, ruler)
-    print("Saved validation_report.md, validation_runways.csv, validation_picks.csv")
+    validation_report.write(results, picks, ruler, held_out)
+    print("Saved validation_report.md, validation_runways.csv, validation_heldout.csv, validation_picks.csv")
 
 
 if __name__ == "__main__":

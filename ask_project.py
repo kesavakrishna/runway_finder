@@ -90,7 +90,20 @@ def tool_validation():
         out[option] = {"runways_accepted_terrain_only": int(runways[f"options.{option}.terrain_ok"].sum()),
                        "runways_accepted_all_rules": int(runways[f"options.{option}.found"].sum()),
                        "sites_picked": len(rows), "picks_as_flat_as_a_real_runway": int(flat)}
+    out["held_out"] = held_out_counts()
     return out
+
+
+def held_out_counts():
+    """Real runways accepted on the held-out set, which the flatness fix was never tuned on."""
+    try:
+        held = pdata.load("validation_heldout")
+    except FileNotFoundError:
+        return "not run yet"
+    held = held[held["tested"]]
+    accepted = {f"{o}_accepted_terrain_only": int(held[f"options.{o}.terrain_ok"].sum())
+                for o in ("before", "after")}
+    return {"runways_tested": len(held), **accepted}
 
 
 def tool_changes(last=10):
@@ -132,8 +145,9 @@ TOOLS = {
                      "none", ["requirements", "traceability"]),
     "site_requirements": (tool_site_requirements, "every modeled requirement checked against one site",
                           '{"rank": <int>}', ["sites", "model"]),
-    "validation": (tool_validation, "how the screen did against 35 real runways and bare-earth heights, "
-                   "before and after the flatness fix", "none", ["validation_runways", "validation_picks"]),
+    "validation": (tool_validation, "how the screen did against 35 real runways (plus a held-out set) "
+                   "and bare-earth heights, before and after the flatness fix", "none",
+                   ["validation_runways", "validation_heldout", "validation_picks"]),
     "changes": (tool_changes, "recent decisions that changed the project (lessons approved, rule changes, "
                 "evals): when, by whom and why", '{"last": <optional int, default 10>}',
                 ["change_log"]),

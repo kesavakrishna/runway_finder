@@ -226,6 +226,11 @@ def validation_tab():
     st.caption(f"{numbers['runways_tested']} real runways on the eastern Colorado plains, and every pick "
                "re-measured with USGS bare-earth heights.")
     st.dataframe(pd.DataFrame(rows), hide_index=True)
+    held = numbers["held_out"]
+    if isinstance(held, dict):
+        st.caption(f"Held-out check, on {held['runways_tested']} runways in western Kansas and Nebraska "
+                   f"that the fix was never tuned on: {held['before_accepted_terrain_only']} accepted "
+                   f"before the fix, {held['after_accepted_terrain_only']} after (terrain only).")
     with st.expander("The full validation report"):
         st.markdown(pdata.load("validation_report"))
 

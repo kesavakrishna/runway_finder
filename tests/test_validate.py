@@ -139,5 +139,32 @@ class Scoring(unittest.TestCase):
         self.assertEqual(v.surface_group(float("nan")), "unknown")
 
 
+class RunwaySets(unittest.TestCase):
+    def test_the_held_out_set_shares_no_runway_with_the_tuning_set(self):
+        import tempfile
+        from unittest import mock
+
+        import pandas as pd
+        # One airport in each place that matters: (ident, state, longitude)
+        places = [("CO1", "US-CO", -103.0),   # eastern Colorado plains: tuning set
+                  ("CO2", "US-CO", -105.0),   # Colorado mountains: neither
+                  ("KS1", "US-KS", -101.5),   # western Kansas: held out
+                  ("KS2", "US-KS", -99.0)]    # central Kansas, outside UTM 13's accurate band: neither
+        airports = pd.DataFrame({"ident": [p[0] for p in places], "iso_region": [p[1] for p in places],
+                                 "longitude_deg": [p[2] for p in places], "type": "small_airport",
+                                 "name": "x"})
+        runways = pd.DataFrame({"airport_ident": airports.ident, "closed": 0, "length_ft": 3000,
+                                "le_latitude_deg": 39.0, "le_longitude_deg": -103.0,
+                                "he_latitude_deg": 39.01, "he_longitude_deg": -103.0})
+        with tempfile.TemporaryDirectory() as folder:
+            airports.to_csv(os.path.join(folder, "airports.csv"), index=False)
+            runways.to_csv(os.path.join(folder, "runways.csv"), index=False)
+            with mock.patch.object(v, "CACHE_DIR", folder):
+                tuning = set(v.load_runways().airport_ident)
+                held = set(v.load_runways(v.HELD_OUT_REGIONS, -180.0, v.HELD_OUT_EAST_EDGE_LON).airport_ident)
+        self.assertEqual(tuning, {"CO1"})
+        self.assertEqual(held, {"KS1"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

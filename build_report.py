@@ -125,8 +125,18 @@ def validation_headline():
         return f"{flat}/{len(rows)}"
     accepted = {o: int(runways[f"options.{o}.terrain_ok"].sum()) for o in ("before", "after")}
     return (f"real runways accepted: {accepted['before']}/{len(runways)} before the fix, "
-            f"{accepted['after']}/{len(runways)} after; picks as flat as a real runway: "
+            f"{accepted['after']}/{len(runways)} after{held_out_note()}; picks as flat as a real runway: "
             f"{flat_share('before')} before, {flat_share('after')} after")
+
+
+def held_out_note():
+    """The same check on runways the fix was never tuned on, if validate.py has made them."""
+    import pandas as pd
+    if not exists("validation_heldout.csv"):
+        return ""
+    held = pd.read_csv(path("validation_heldout.csv"))
+    held = held[held["tested"]]
+    return f" (held-out runways: {int(held['options.after.terrain_ok'].sum())}/{len(held)} after)"
 
 
 def site_report_headline():
@@ -261,7 +271,8 @@ def thread_section():
 def validation_section():
     if not exists("validation_report.md"):
         return missing("validation_report.md", "python validate.py")
-    note = source_note("validation_report.md", "validation_runways.csv", "validation_picks.csv")
+    note = source_note("validation_report.md", "validation_runways.csv", "validation_heldout.csv",
+                       "validation_picks.csv")
     return "\n".join([note, "", embed("validation_report.md")])
 
 

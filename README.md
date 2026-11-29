@@ -25,7 +25,7 @@ The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typ
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
-| `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports)? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
+| `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports), and 65 held-out ones in Kansas and Nebraska? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
 | `project_data.py` | The data layer: one place to read every source (requirements, model, sites, validation, the agent's trials, the surrogate's runs), each with the file it came from and when that file was last written. |
 | `ask_project.py` | Ask the project a question in plain English. An agent answers by calling tools built on the data layer (or by running the real screen for a what-if), so the code computes every fact. The harness refuses unknown tools, limits the steps, checks every number in the answer against the tool results, and lists the sources it used. |
 | `feedback_loop.py` | Turns reviewer feedback into tests and lessons. A flagged sentence is saved with its data and re-checked on every test run; if no check catches it, the LLM proposes one general lesson, which reaches the report writer only after an engineer approves it (`lessons.json`). |
@@ -142,6 +142,7 @@ buildings). That fix is now a requirement in the model (REQ-011), and REQ-002 sa
 | | Before the fix | After |
 |---|---|---|
 | Real runways accepted (terrain only) | 4/35 | 22/35 |
+| Held-out runways accepted (terrain only) | 14/65 | 45/65 |
 | Sites picked near Limon | 4 | 15 |
 | Picks as flat as a typical real runway | 4/4 | 11/15 |
 
@@ -151,8 +152,14 @@ ground check flags as rough, shows eroded gullies beside it and a dirt road acro
 
 The fix nearly triples the good sites, but lets a few rough ones through: roughness about 10 m across that the
 screen's 30 m data can't see. That's why `ground_check.py` now re-measures every pick and flags the rough
-ones, rather than trusting the screen. The fix was chosen on the same 35 runways it's scored on, so check 1's
-"after" number is a little optimistic; check 2 is the guard against loosening too far.
+ones, rather than trusting the screen.
+
+The fix was chosen on the same 35 runways it's scored on, so check 1 is repeated on a **held-out set**: all
+65 runways in western Kansas and Nebraska, which played no part in choosing it. It accepts 69% of them
+(63% in Colorado), so the fix wasn't just fitted to Colorado. Two cautions: that ground is a little flatter
+(its typical runway is 0.91% against 1.02%), and most of the 20 it still rejects really are steeper (median
+1.48% bare earth, against 0.79% for the ones it accepts). Small airports may be built up to 2%; the
+WindRunner screen asks for 1.5%.
 
 ## Wind and earthwork
 

@@ -4,7 +4,7 @@ already computed; nothing is measured here.
 """
 
 from ground_check import RUNWAY_YARDSTICK, as_flat_as_runways
-from validate import NEARBY_M, OPTIONS
+from validate import NEARBY_M, OPTIONS, yardstick
 
 LABELS = {"before": "Before (every square <= 1.5%)", "after": "After (smoothed, 5% may be rough)"}
 
@@ -19,18 +19,21 @@ def share(hits, total):
     return f"{hits}/{total} ({hits / total:.0%})" if total else "-"
 
 
-def write(results, picks, ruler, path="validation_report.md"):
+def write(results, picks, ruler, held_out=(), path="validation_report.md"):
     tested = [r for r in results if r["tested"]]
+    held_tested = [r for r in held_out if r["tested"]]
     lines = (["# Validation: the screen against the real world", ""]
              + check1_section(tested)
+             + held_out_section(held_tested, ruler)
              + check2_section(picks, ruler)
              + runways_section(tested)
-             + left_out_section([r for r in results if not r["tested"]]))
+             + runways_section(held_tested, "Every held-out runway tested")
+             + left_out_section([r for r in results + list(held_out) if not r["tested"]]))
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 
-def check1_section(tested):
+def check1_table(tested):
     unpaved = [r for r in tested if r["group"] == "unpaved"]
     paved = [r for r in tested if r["group"] == "paved"]
     groups = [("All runways, all rules", tested, "found"),
@@ -39,12 +42,32 @@ def check1_section(tested):
               ("All runways, terrain only (land cover ignored)", tested, "terrain_ok")]
     rows = [[label] + [share(sum(r["options"][o][key] for r in group), len(group)) for o in OPTIONS]
             for label, group, key in groups]
+    return table(["Runways accepted"] + [LABELS[o] for o in OPTIONS], rows)
+
+
+def check1_section(tested):
     return ["## Check 1: does the screen accept real runways?", "",
             f"Each real runway on the eastern Colorado plains (OurAirports) is checked with the screen's own "
             f"rules: would it fit a strip of the same length and direction within {NEARBY_M} m of it?", ""
-            ] + table(["Runways accepted"] + [LABELS[o] for o in OPTIONS], rows) + [
+            ] + check1_table(tested) + [
             "", "Paved runways are mapped as built-up, and the screen is right to keep new strips off built "
             "land, so the terrain-only row is the fairest test of the flatness rule.", ""]
+
+
+def held_out_section(held, ruler):
+    """Check 1 again on runways the fix was never tuned on, and their flatness against the yardstick."""
+    if not held:
+        return []
+    theirs = yardstick(held)
+    return (["## Check 1 again, on held-out runways", "",
+             "The fix above was chosen by looking at the Colorado runways, so its score there is a little "
+             "optimistic. These runways, on the same high plains in western Kansas and Nebraska, played no "
+             "part in choosing it. Nothing was changed after seeing them.", ""]
+            + check1_table(held)
+            + ["", f"Measured with 3DEP bare earth ({theirs['n']} with data), the typical held-out runway "
+               f"has a median square of {theirs['median_slope_pct']}% and roughest 5% of "
+               f"{theirs['p95_slope_pct']}%, against {ruler['median_slope_pct']}% and "
+               f"{ruler['p95_slope_pct']}% for the Colorado yardstick.", ""])
 
 
 def pick_summary(rows, ruler):
@@ -87,14 +110,16 @@ def check2_section(picks, ruler):
             + [""])
 
 
-def runways_section(tested):
+def runways_section(tested, title="Every runway tested"):
     rows = []
     for r in sorted(tested, key=lambda r: (r["options"]["after"]["found"], r["airport"])):
         yes_no = ["yes" if r["options"][o]["found"] else "no" for o in OPTIONS]
         bare = r["flatness"]["median_slope_pct"] if r["flatness"] else "-"
         rows.append([f"{r['airport']} {r['name']}", r["runway"], r["surface"], r["length_m"]] + yes_no
                     + [bare, r["options"]["after"]["why"] or "-"])
-    return (["## Every runway tested", ""]
+    if not tested:
+        return []
+    return ([f"## {title}", ""]
             + table(["Airport", "Runway", "Surface", "Length m", "Before", "After", "3DEP median square %",
                      "Why rejected (after)"], rows)
             + [""])

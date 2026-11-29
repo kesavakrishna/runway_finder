@@ -55,7 +55,7 @@ STEPS = [
     {"name": "Surrogate model (ML)", "args": ["surrogate_model.py"], "llm": False, "limit": None,
      "outputs": "surrogate_report.md, surrogate_trends.png, surrogate_runs.csv"},
     {"name": "Validation", "args": ["validate.py"], "llm": False, "limit": 30,
-     "outputs": "validation_report.md, validation_runways.csv, validation_picks.csv"},
+     "outputs": "validation_report.md, validation_runways.csv, validation_heldout.csv, validation_picks.csv"},
     # Always last: gathers whatever the steps above produced into one file (missing parts are noted).
     {"name": "Combined report", "args": ["build_report.py"], "llm": False, "limit": None,
      "outputs": "project_report.md"},

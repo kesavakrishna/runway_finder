@@ -35,6 +35,7 @@ layers_cache.npz
 /project_report.md
 /validation_report.md
 /validation_runways.csv
+/validation_heldout.csv
 /validation_picks.csv
 
 # Validation downloads (recreated by validate.py)

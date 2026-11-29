@@ -42,6 +42,8 @@ SOURCES = {
                      "python digital_thread.py"),
     "validation_runways": ("validation_runways.csv", "35 real runways checked with the screen's rules",
                            "python validate.py"),
+    "validation_heldout": ("validation_heldout.csv", "held-out real runways (Kansas, Nebraska) the "
+                           "flatness fix was never tuned on", "python validate.py"),
     "validation_picks": ("validation_picks.csv", "the screen's picks re-measured with bare-earth heights",
                          "python validate.py"),
     "agent_trace": ("agent_trace.json", "every trial the tuning agent ran, and its pick",

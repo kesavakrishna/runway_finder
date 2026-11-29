@@ -9,8 +9,9 @@ The requirements and system model are illustrative, written for this demo. They 
 
 ![Candidate airstrip sites near Limon, Colorado](examples/windrunner_candidates.png)
 
-*Example output with default settings: the area around Limon, Colorado. Cyan lines are the 4 candidate
-runways, numbered by flatness (#1 is flattest); black dots are wind turbines; light orange is anywhere a strip fits.*
+*Example output with default settings: the area around Limon, Colorado. Cyan lines are the 15 candidate
+runways, numbered by flatness (#1 is flattest); black dots are wind turbines; light orange is anywhere a strip fits.
+The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typical real runway.*
 
 ## Files
 
@@ -19,10 +20,12 @@ runways, numbered by flatness (#1 is flattest); black dots are wind turbines; li
 | `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check, top distinct sites. |
 | `site_report.py` | The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
 | `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep every setting within what the requirements allow (read from the system model), every trial is logged, and the digital thread checks the final pick against every requirement. |
-| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 10 siting requirements, a few written badly on purpose. |
+| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 11 siting requirements, a few written badly on purpose. |
 | `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and three requirements aren't modeled yet. |
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
+| `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
+| `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports)? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
 | `llm.py` | Small helper for NVIDIA NIM (OpenAI-compatible API). |
 | `run_all.py` | Runs every step below in order with one command, then prints a summary of what worked. |
 | `build_report.py` | Gathers the latest output of every step into one file, `project_report.md`, with an at-a-glance summary at the top. Runs automatically as the last step of `run_all.py`. |
@@ -56,6 +59,7 @@ Without an API key, the LLM steps are skipped automatically.
 
 1. `python windrunner_strip_finder.py`
    Downloads data once (cached in `layers_cache.npz`), writes `windrunner_candidates.png`, `windrunner_candidates.csv`, `run_settings.json`.
+   Then `python ground_check.py` adds a bare-earth "flat / rough" check of each site to the CSV.
 2. Optional: write `site_notes.txt` with what you saw on satellite imagery, one line per site, e.g. `2: close to I-70`.
 3. `python site_report.py` writes `site_report.md`.
 4. `python agent_tuner.py` writes `agent_summary.md`, `agent_trace.json`, `agent_best_sites.png`, `agent_best_sites.csv`.
@@ -64,6 +68,8 @@ Without an API key, the LLM steps are skipped automatically.
    `test_cases.json`, `thread_sites.png`, `thread_sites.csv`.
 6. `python surrogate_model.py` runs the screen ~150 times (about 10 minutes, saved to `surrogate_runs.csv` so
    it only happens once), then writes `surrogate_report.md` and `surrogate_trends.png`. No LLM involved.
+7. `python validate.py` checks the screen against real runways and bare-earth heights (downloads are cached in
+   `validation_cache/`), then writes `validation_report.md`, `validation_runways.csv`, `validation_picks.csv`.
 
 ## Example outputs
 
@@ -71,18 +77,48 @@ Fixed copies from one run with default settings, in `examples/`. LLM output vari
 
 - [`project_report.md`](examples/project_report.md): **start here.** Everything below in one file, with an
   at-a-glance table, all three maps and charts, and the caveats.
-- [`site_report.md`](examples/site_report.md): the LLM-written site report. The number check passed, but two
-  sentences are wrong: it calls the 5,000 m spacing **between sites** a "minimum turbine separation threshold"
-  met only by Site 2, and it calls Site 3's 2,881 m turbine "second-closest" (it's the closest). The check
-  confirms every number exists in the data, not that each sentence uses it correctly, so an engineer still
-  reviews the text.
+- [`site_report.md`](examples/site_report.md): the LLM-written site report. It names the 4 sites the ground
+  check flagged, and the number check passed, but three comparisons are wrong: it gives rank 10's 1,465 m as
+  the closest turbine (rank 14's 1,006 m is closer), says ranks 1 and 2 have the **greatest** turbine clearance
+  (rank 1 has the least of the four it compares), and calls 1,696 m and 1,686 m **lower** than 1,649 m. The
+  check confirms every number exists in the data, not that each sentence compares them correctly, so an
+  engineer still reviews the text.
 - [`agent_summary.md`](examples/agent_summary.md): the agent's allowed ranges and the requirement behind each,
   every trial it ran with its reasoning, its pick, and the digital thread's requirements check of that pick.
 - [`thread_report.md`](examples/thread_report.md): the digital thread report: requirement quality, model-vs-text
   checks, verification, test cases, and the traceability matrix.
+- [`validation_report.md`](examples/validation_report.md): the screen against 35 real runways and against
+  bare-earth heights, before and after the flatness fix, with the reason for every rejection.
 - [`surrogate_report.md`](examples/surrogate_report.md): the surrogate model: how well it predicts runs it never
   saw, which settings matter most, the trend of each setting, and a strip-length trade study checked against
   the real screen.
+
+## Validation against real runways
+
+A screen can be tested against itself forever and still be wrong about the world, so `validate.py` asks
+two questions with outside data:
+
+1. **Is it too strict?** 35 real runways on the eastern Colorado plains (from OurAirports) are places someone
+   already judged flat enough. The screen's own rules should accept them.
+2. **Is it too loose?** Each site the screen picks is measured again with USGS 3DEP bare-earth elevation and
+   compared with how flat those real runways are.
+
+The first run found a real problem: the screen rejected **31 of the 35 real runways**, Limon's own airport
+included. It required *every* 30 m square under a runway to be under 1.5%, and the elevation data has small
+errors (about 0.25 m), so almost every long runway had at least one square that looked too steep. The fix:
+smooth the heights over 90 m before measuring slope, and allow 5% of the squares to be rough (never water or
+buildings). That fix is now a requirement in the model (REQ-011), and REQ-002 says how slope is measured.
+
+| | Before the fix | After |
+|---|---|---|
+| Real runways accepted (terrain only) | 4/35 | 22/35 |
+| Sites picked near Limon | 4 | 15 |
+| Picks as flat as a typical real runway | 4/4 | 11/15 |
+
+The fix nearly triples the good sites, but lets a few rough ones through: roughness about 10 m across that the
+screen's 30 m data can't see. That's why `ground_check.py` now re-measures every pick and flags the rough
+ones, rather than trusting the screen. The fix was chosen on the same 35 runways it's scored on, so check 1's
+"after" number is a little optimistic; check 2 is the guard against loosening too far.
 
 ## Tests
 
@@ -110,9 +146,11 @@ verification (every site vs. every modeled requirement) ──► test cases ─
 
 Things to try:
 
-- Change `strip.lengthM >= 1830` in the `.sysml` file to `2400` and rerun. The screen follows the model, so
-  fewer sites qualify (4 drop to 1 in the default area), and the checker flags that the model no longer
-  matches the requirement text. At 3000 no site in the default area qualifies.
+- Change `strip.lengthM >= 1830` in the `.sysml` file to `3500` and rerun. The screen follows the model, so
+  fewer sites qualify (15 drop to 13 in the default area; up to 3,000 m the screen still finds its maximum of
+  15), and the checker flags that the model no longer matches the requirement text.
+- Change REQ-002's `<= 1.5` to `<= 1.0` and rerun: the screen finds 12 sites instead of 15, and the agent's
+  slope range shrinks to 0.8-1.0%, because both read the same model.
 - Fix REQ-003 (the model says 1.2%, the text says 1.0%) and watch it move from INCONSISTENT to OK.
 - Change REQ-005's `>= 1000` to `>= 2000` and rerun `agent_tuner.py`. The agent reads its allowed ranges
   from the same model, so its turbine-clearance range now starts at 2,000 m.
@@ -133,4 +171,5 @@ explains the trade-offs, and the harness checks its work: settings are clamped t
 malformed proposals are rejected, report numbers are verified against the data, and drafted tests that cite
 unknown requirements or leave out a threshold are rejected. LLM rewrites are suggestions for an engineer to approve.
 The surrogate model follows the same rule: it only predicts, it's scored on runs it never saw, and its
-trade-study answers are checked against the real screen.
+trade-study answers are checked against the real screen. And so does the screen itself: `validate.py` tests
+it against real runways, and `ground_check.py` re-measures every pick with better data instead of trusting it.

@@ -4,7 +4,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 ## Summary
 
-10 requirements: 6 OK, 4 need attention (section 7). The screen, run with settings taken from the model, found 4 site(s).
+11 requirements: 7 OK, 4 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
 
 ## 1. Requirements quality
 
@@ -20,11 +20,12 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-008 | no 'shall', so it reads as a wish rather than an obligation; weak word(s): should; vague term(s) that can't be measured: adequate, reasonably, close to; looks like two requirements joined by 'and'; no number or measurable criterion, so it can't be verified |
 | REQ-009 | vague term(s) that can't be measured: suitable; no number or measurable criterion, so it can't be verified |
 | REQ-010 | none |
+| REQ-011 | none |
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall be located within [TBD: maximum allowable distance] of existing roads and shall have drainage capacity meeting [TBD: specified standards]. _(Original requirement combined two vague criteria ('reasonably close' and 'adequate drainage'). Rewritten with 'shall' and [TBD] placeholders to make it measurable. Consider separating into two distinct requirements after [TBD] values are decided.)_
-- **REQ-009**: The airstrip surface shall have [TBD: minimum load-bearing capacity] and [TBD: surface condition specifications] to support WindRunner operations. _(Original used vague term 'suitable'. Rewritten with 'shall' and [TBD] placeholders for required measurable criteria. Specific values to be decided based on WindRunner specifications.)_
+- **REQ-008**: The airstrip shall be located within [TBD: what must be decided] of existing roads and shall provide drainage capacity meeting [TBD: what must be decided]. _(Combined original dual-aspect requirement into one measurable statement using 'shall' and [TBD] placeholders for distance and drainage criteria.)_
+- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum load capacity of [TBD: what must be decided] and a surface evenness of [TBD: what must be decided]. _(Replaced vague term 'suitable' with measurable load and evenness criteria; [TBD] placeholders replace unspecified numerical values.)_
 
 ## 2. Model validation (model vs. requirement text vs. code)
 
@@ -36,6 +37,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 |---|---|---|
 | strip_length_m | 1830 | REQ-001 |
 | max_slope_pct | 1.5 | REQ-002 |
+| allow_rough_pct | 5 | REQ-011 |
 | min_turbine_clearance_m | 1000 | REQ-005 |
 | max_dist_to_turbine_m | 10000 | REQ-006 |
 
@@ -43,20 +45,18 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 | Req | Result | Detail |
 |---|---|---|
-| REQ-001 | PASS | 4/4 sites meet strip.lengthM >= 1830 |
+| REQ-001 | PASS | 15/15 sites meet strip.lengthM >= 1830 |
 | REQ-002 | PASS (by design) | enforced by screen setting derived from REQ-002; every reported site satisfies it |
-| REQ-003 | PASS | 4/4 sites meet strip.endToEndGradePct <= 1.2; under the text's 1.0 instead, 4/4 would pass |
-| REQ-004 | PASS | 4/4 sites meet approach.turbinePenetrations == 0 |
-| REQ-005 | PASS | 4/4 sites meet site.distanceToNearestTurbineM >= 1000 |
-| REQ-006 | PASS | 4/4 sites meet site.distanceToNearestTurbineM <= 10000 |
+| REQ-003 | PASS | 15/15 sites meet strip.endToEndGradePct <= 1.2; under the text's 1.0 instead, 15/15 would pass |
+| REQ-004 | PASS | 15/15 sites meet approach.turbinePenetrations == 0 |
+| REQ-005 | PASS | 15/15 sites meet site.distanceToNearestTurbineM >= 1000 |
+| REQ-006 | PASS | 15/15 sites meet site.distanceToNearestTurbineM <= 10000 |
 | REQ-007 | PASS (by design) | enforced by the screen's land-cover filter; every reported site satisfies it |
+| REQ-011 | PASS (by design) | enforced by screen setting derived from REQ-011; every reported site satisfies it |
 
 ## 5. Test cases
 
-16 accepted test case(s), saved in test_cases.json.
-
-Rejected 1 LLM-drafted test(s):
-- LLM-REQ-010-01 (REQ-010): pass criteria leave out the requirement's threshold
+19 accepted test case(s), saved in test_cases.json.
 
 ## 6. Traceability matrix
 
@@ -71,7 +71,8 @@ Rejected 1 LLM-drafted test(s):
 | REQ-007 | Land cover | SuitableLandCover | candidateSite | - | PASS (by design) | 2 | **OK** |
 | REQ-008 | Access and drainage | - | - | - | NOT VERIFIED | 1 | **NEEDS REWRITE; GAP: not in model** |
 | REQ-009 | Surface | - | - | - | NOT VERIFIED | 1 | **NEEDS REWRITE; GAP: not in model** |
-| REQ-010 | Wind alignment | - | - | - | NOT VERIFIED | 0 | **GAP: not in model** |
+| REQ-010 | Wind alignment | - | - | - | NOT VERIFIED | 1 | **GAP: not in model** |
+| REQ-011 | Rough area allowance | RoughAreaAllowance | candidateSite.strip | allow_rough_pct | PASS (by design) | 2 | **OK** |
 
 ## 7. What needs attention
 

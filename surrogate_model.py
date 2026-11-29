@@ -58,6 +58,10 @@ TARGET = "n_sites"                 # what it predicts: how many distinct sites t
 TOP_N_FOR_STUDY = 100
 
 RUNS_FILE = "surrogate_runs.csv"
+# Screen settings the design doesn't vary. Every saved run records them, so runs made by an older
+# version of the screen (e.g. before smoothing was switched on) are never mixed with new ones.
+SCREEN_SETTINGS = ("smooth_squares", "allow_rough_pct")
+MUCH_BIGGER = 1.5         # the report says "by far" / "grows" only when one number is 1.5x the other
 
 # The experiment's numbers, in one place.
 N_RUNS = 150             # real screen runs to train on (change with --runs)
@@ -114,7 +118,8 @@ def simulate(prep, settings_list, save_to=None):
     rows, start = [], time.time()
     for i, s in enumerate(settings_list, 1):
         stats = run_screen(prep, s)
-        row = {**s, "n_sites": stats["n_sites"],
+        screen = {k: stats["settings"][k] for k in SCREEN_SETTINGS}
+        row = {**s, **screen, "n_sites": stats["n_sites"],
                "worst_mean_slope_pct": stats.get("worst_mean_slope_pct"),
                "median_nearest_turbine_m": stats.get("median_nearest_turbine_m")}
         rows.append(row)
@@ -130,7 +135,8 @@ def finished_runs(path, design):
     How many runs of this design are already saved in `path`, so they can be skipped.
     The design is the same every time for the same --runs (the Latin hypercube uses a fixed seed),
     so the saved rows must match its first k settings exactly. Anything else (a different --runs,
-    or an edited range) means the file belongs to a different design, and 0 is returned.
+    an edited range, or runs made with other SCREEN_SETTINGS) means the file belongs to a different
+    design, and 0 is returned.
     """
     if not os.path.exists(path):
         return 0
@@ -139,7 +145,9 @@ def finished_runs(path, design):
     if k == 0 or k > len(design):
         return 0
     expected = pd.DataFrame(design[:k])[FEATURES].to_numpy()
-    return k if np.allclose(done[FEATURES].to_numpy(), expected) else 0
+    same_points = np.allclose(done[FEATURES].to_numpy(), expected)
+    same_screen = all(c in done and np.allclose(done[c], w.DEFAULT_SETTINGS[c]) for c in SCREEN_SETTINGS)
+    return k if same_points and same_screen else 0
 
 
 # ============================================================================= STEP 3: TRAIN AND COMPARE
@@ -372,18 +380,22 @@ def trade_bias(trade):
 def findings_section(scores, ranked, trends, by_size, bias):
     """The three headline findings. Every number comes from the results; nothing is typed in by hand."""
     forest, linear = scores["Random forest"], scores["Linear regression"]
-    (top, top_drop, _), (_, next_drop, _) = ranked[0], ranked[1]
+    (top, top_drop, _), (runner_up, next_drop, _) = ranked[0], ranked[1]
     _, top_y = trends[top]
     # (label, runs, average miss) for the smallest and the largest site counts
     small_label, _, small_miss = by_size[0]
     large_label, large_runs, large_miss = by_size[-1]
+    # The wording follows the numbers, so a new dataset can't leave an old claim in the text.
+    miss_grows = large_miss > MUCH_BIGGER * small_miss
+    trend = "But the miss grows with the answer" if miss_grows else "The miss is similar across sizes"
     accuracy = (f"- **Accuracy:** on runs it never saw, the random forest scores R² {forest['r2']:.2f} "
                 f"and is off by {forest['mae']:.1f} sites on average, "
-                f"against {linear['r2']:.2f} for a straight-line model. "
-                f"But the miss grows with the answer: "
+                f"against {linear['r2']:.2f} for a straight-line model. {trend}: "
                 f"{small_miss:.1f} sites when the real count is {small_label}, "
-                f"{large_miss:.1f} when it's {large_label} (only {large_runs} such runs to learn from).")
-    matters = (f"- **{LABELS[top]} matters most by far:** scrambling it drops R² by {top_drop:.2f}, "
+                f"{large_miss:.1f} when it's {large_label} ({large_runs} such runs to learn from).")
+    clear_winner = top_drop > MUCH_BIGGER * next_drop
+    lead = "matters most by far" if clear_winner else f"matters most, closely followed by {LABELS[runner_up]}"
+    matters = (f"- **{LABELS[top]} {lead}:** scrambling it drops R² by {top_drop:.2f}, "
                f"versus {next_drop:.2f} for the next setting. "
                f"Across its range the average predicted site count "
                f"goes from {top_y[0]:.1f} to {top_y[-1]:.1f}.")
@@ -511,8 +523,9 @@ def load_or_run_dataset(prep, runs, fresh):
     other_design_saved = done == 0 and os.path.exists(RUNS_FILE)
     if other_design_saved:
         # Those runs cost real simulation time, so never delete them silently.
-        raise SystemExit(f"{RUNS_FILE} holds runs from a different design (another --runs value?). "
-                         "Use the same --runs as before, or --fresh to delete them and start over.")
+        raise SystemExit(f"{RUNS_FILE} holds runs from a different design (another --runs value, or "
+                         "an older version of the screen). Use the same --runs as before, or --fresh "
+                         "to delete them and start over.")
     if done == len(design):
         print(f"Loaded {done} runs from {RUNS_FILE} (use --fresh to rerun them)")
     else:

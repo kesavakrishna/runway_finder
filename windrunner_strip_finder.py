@@ -16,7 +16,8 @@ DATA (all free)
 
 WHAT IT DOES, STEP BY STEP (the STEP numbers match the section headers below)
   1. Get the data: download elevation and land cover onto one shared 30 m grid, and load the turbines.
-  2. Slope, then a yes/no map: mark each 30 m square that is flat enough AND buildable.
+  2. Slope, then a yes/no map: mark each 30 m square that is flat enough (heights smoothed over 90 m)
+     AND buildable.
   3. The sliding stamp: slide a runway-shaped stamp over the yes/no map at 12 angles and find every
      spot where the whole runway lands on "yes" squares. Remember the flattest angle at each spot.
   4. Pick distinct sites: take the flattest spot that is 1-10 km from a turbine, check its approach
@@ -60,6 +61,13 @@ STRIP_LENGTH_M = 1830           # ~6,000 ft, WindRunner's stated runway length
 STRIP_WIDTH_M = 90              # runway plus some margin
 MAX_SLOPE_PCT = 1.5             # how steep ONE 30 m square may be (1.5% = 0.45 m rise across 30 m).
                                 # Large-aircraft runways are usually kept to roughly 1-1.5% grade.
+# Two ways to stop small height errors in the 30 m data from rejecting good ground. validate.py
+# found that with neither (every square <= 1.5%), the screen rejected 31 of 35 REAL runways on the
+# plains; with both, it accepts 22 of them. 3 squares = 90 m, the strip's width; 5% is about 7 of
+# the ~150 squares under a 1,830 m strip. Set them to 1 and 0 to get the old strict rule back.
+SMOOTH_SQUARES = 3              # average heights over an N x N block before measuring slope (1 = off)
+ALLOW_ROUGH_PCT = 5.0           # % of squares under a runway allowed over the slope limit (REQ-011).
+                                # Land cover is never relaxed: no runway may cross water or buildings.
 ANGLES_DEG = range(0, 180, 15)  # runway directions to try: 0, 15, 30, ... 165 (12 angles). 180+ would
                                 # repeat them: a runway pointing north is the same as one pointing south.
 
@@ -196,14 +204,21 @@ def turbines_from_api(box):
 
 
 # ========================================================================== STEP 2: SLOPE, THEN A YES/NO MAP
-def slope_percent(dem, res=RES_M):
+def slope_percent(dem, res=RES_M, smooth_squares=1):
     """
     Slope of every square as percent grade (rise / run * 100).
 
     np.gradient gives how fast the height changes per meter in each direction: dzdy along the rows
     (north-south) and dzdx along the columns (east-west). np.hypot combines the two into the
     steepest direction (Pythagoras), and * 100 turns it into percent.
+
+    smooth_squares > 1 first replaces each height with the average of an N x N block around it.
+    A 0.25 m error between two squares 60 m apart already reads as a 0.4% slope, so smoothing
+    keeps those errors from looking like real bumps.
     """
+    smooth_squares = int(round(smooth_squares))
+    if smooth_squares > 1:
+        dem = ndimage.uniform_filter(dem, smooth_squares)
     dzdy, dzdx = np.gradient(dem, res)
     return np.hypot(dzdx, dzdy) * 100.0
 
@@ -237,10 +252,12 @@ def strip_footprint(length_px, width_px, angle_deg):
 
 
 def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M, res=RES_M,
-                angles=ANGLES_DEG):
+                angles=ANGLES_DEG, allow_share=0.0, hard_mask=None):
     """
     For every square: could a runway centered here fit entirely on "yes" squares (at any of the
     12 angles)? And what is the average slope under it at the flattest angle that fits?
+    With allow_share > 0, up to that share of the squares may be "no", but never a square that is
+    False in hard_mask (the land-cover rule).
 
     THE IDEA: picture a rubber stamp shaped like the runway. Press it on the yes/no map at one
     position and count the "yes" squares under it. If the count equals the stamp's size, the whole
@@ -268,7 +285,10 @@ def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M,
         # Convolution flips the stamp, so pre-flip it to cancel that out.
         k = fp[::-1, ::-1].astype("float32")
         counts = fftconvolve(m, k, mode="same")    # number of "yes" squares under the stamp, everywhere
-        fits = counts >= fp.sum() - FFT_ROUNDING_SLACK        # every footprint square was "yes"
+        fits = counts >= fp.sum() * (1 - allow_share) - FFT_ROUNDING_SLACK   # enough squares were "yes"
+        if allow_share > 0 and hard_mask is not None:
+            hard_counts = fftconvolve(hard_mask.astype("float32"), k, mode="same")
+            fits &= hard_counts >= fp.sum() - FFT_ROUNDING_SLACK           # and none breaks the hard rule
         mean_slope = fftconvolve(s, k, mode="same") / fp.sum()  # average slope under the stamp
         better = fits & (mean_slope < best_slope)             # fits AND flatter than any angle so far
         best_angle[better] = ang
@@ -593,6 +613,8 @@ DEFAULT_SETTINGS = {
     "min_turbine_clearance_m": MIN_TURBINE_CLEARANCE_M,
     "top_n": TOP_N,
     "strip_length_m": STRIP_LENGTH_M,
+    "smooth_squares": SMOOTH_SQUARES,
+    "allow_rough_pct": ALLOW_ROUGH_PCT,
 }
 
 
@@ -637,6 +659,22 @@ def prepare(cache="layers_cache.npz"):
             "slope": slope_percent(dem), "turbines": turbines_xyh}
 
 
+def strip_grids(dem, landcover, s, angles=ANGLES_DEG, slope=None):
+    """
+    Steps 2 and 3 with settings s: the yes/no map, then where a runway fits.
+    `slope` is the unsmoothed slope if it was already computed (prepare() does that once).
+    Returns (suitable, fits, best_angle, best_slope). validate.py calls this too, so it tests
+    exactly the rules the screen uses.
+    """
+    if slope is None or s["smooth_squares"] > 1:
+        slope = slope_percent(dem, smooth_squares=s["smooth_squares"])
+    suitable = suitable_mask(slope, landcover, max_slope=s["max_slope_pct"])
+    buildable = np.isin(landcover, SUITABLE_LANDCOVER)
+    fits, best_angle, best_slope = find_strips(suitable, slope, length_m=s["strip_length_m"], angles=angles,
+                                               allow_share=s["allow_rough_pct"] / 100, hard_mask=buildable)
+    return suitable, fits, best_angle, best_slope
+
+
 def run(prep, settings=None):
     """
     The FAST part (about a second): run steps 2-5 with the given settings on prepared data.
@@ -647,8 +685,8 @@ def run(prep, settings=None):
     """
     # {**defaults, **settings} merges two dicts; keys in `settings` win over the defaults.
     s = {**DEFAULT_SETTINGS, **(settings or {})}
-    suitable = suitable_mask(prep["slope"], prep["landcover"], max_slope=s["max_slope_pct"])
-    fits, best_angle, best_slope = find_strips(suitable, prep["slope"], length_m=s["strip_length_m"])
+    suitable, fits, best_angle, best_slope = strip_grids(prep["dem"], prep["landcover"], s,
+                                                         slope=prep["slope"])
     sites, skipped = select_sites(fits, best_angle, best_slope, prep["xs"], prep["ys"], prep["dem"],
                                   prep["turbines"], top_n=int(s["top_n"]), min_sep=s["min_separation_m"],
                                   max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"],

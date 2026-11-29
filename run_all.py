@@ -2,12 +2,14 @@
 Run the whole project with one command, in the README's order:
 
   1. GIS screen          windrunner_strip_finder.py   ~10 s
-  2. Site report (LLM)   site_report.py               ~2-3 min
-  3. Agent tuner (LLM)   agent_tuner.py               ~5-10 min
-  4. Digital thread      digital_thread.py            ~10 s without the LLM, ~3-4 min with it
-  5. Surrogate (ML)      surrogate_model.py           ~10 min the first time, under a minute after that
+  2. Ground check        ground_check.py              ~1 min the first time (downloads), ~1 s after
+  3. Site report (LLM)   site_report.py               ~2-3 min
+  4. Agent tuner (LLM)   agent_tuner.py               ~5-10 min
+  5. Digital thread      digital_thread.py            ~10 s without the LLM, ~3-4 min with it
+  6. Surrogate (ML)      surrogate_model.py           ~10 min the first time, under a minute after that
                                                       (its simulation runs are saved and reused)
-  6. Combined report     build_report.py              ~1 s: every step's results in one file
+  7. Validation          validate.py                  ~10 min the first time (downloads), ~1 min after
+  8. Combined report     build_report.py              ~1 s: every step's results in one file
                                                       (project_report.md)
 
 Each step runs as its own program, exactly as if you typed "python <script>" yourself, so one
@@ -15,7 +17,7 @@ step failing doesn't stop the rest. A summary table at the end shows what worked
 
 Run:
   python run_all.py                 # everything (the LLM steps need NVIDIA_API_KEY in .env)
-  python run_all.py --no-llm        # offline: skips steps 2-3, runs the digital thread rules-only
+  python run_all.py --no-llm        # skips steps 3-4, runs the digital thread rules-only
   python run_all.py --skip-ml       # skip the surrogate model (its first run is the slowest step)
   python run_all.py --tests         # also run the test suite at the end
   python run_all.py --dry-run       # show what would run, without running anything
@@ -42,6 +44,8 @@ BANNER = "=" * 90      # the line printed above and below each step's heading
 STEPS = [
     {"name": "GIS screen", "args": ["windrunner_strip_finder.py"], "llm": False, "limit": None,
      "outputs": "windrunner_candidates.png/.csv, run_settings.json"},
+    {"name": "Ground check", "args": ["ground_check.py"], "llm": False, "limit": 10,
+     "outputs": "ground_check column in windrunner_candidates.csv"},
     {"name": "Site report (LLM)", "args": ["site_report.py"], "llm": True, "limit": 10,
      "outputs": "site_report.md"},
     {"name": "Agent tuner (LLM)", "args": ["agent_tuner.py"], "llm": True, "limit": 20,
@@ -50,6 +54,8 @@ STEPS = [
      "outputs": "thread_report.md, traceability.csv, test_cases.json, thread_sites.png/.csv"},
     {"name": "Surrogate model (ML)", "args": ["surrogate_model.py"], "llm": False, "limit": None,
      "outputs": "surrogate_report.md, surrogate_trends.png, surrogate_runs.csv"},
+    {"name": "Validation", "args": ["validate.py"], "llm": False, "limit": 30,
+     "outputs": "validation_report.md, validation_runways.csv, validation_picks.csv"},
     # Always last: gathers whatever the steps above produced into one file (missing parts are noted).
     {"name": "Combined report", "args": ["build_report.py"], "llm": False, "limit": None,
      "outputs": "project_report.md"},

@@ -35,6 +35,7 @@ package WindRunnerGroundOps {
         doc /* A semi-prepared landing strip, as screened by the GIS site screen. */
         attribute lengthM : ScalarValues::Real;
         attribute maxPointGradePct : ScalarValues::Real;
+        attribute roughAreaPct : ScalarValues::Real;      // % of the strip's area steeper than maxPointGradePct
         attribute endToEndGradePct : ScalarValues::Real;
     }
 
@@ -73,9 +74,18 @@ package WindRunnerGroundOps {
     }
 
     requirement def <'REQ-002'> MaxLocalGrade {
-        doc /* The airstrip ground slope shall not exceed 1.5% at any point along the strip. */
+        doc /* The airstrip's local ground slope, measured over 90 m, shall not exceed 1.5%. */
         subject strip : Airstrip;
         require constraint { strip.maxPointGradePct <= 1.5 }
+    }
+
+    // Added after validate.py tested the screen on real runways: with REQ-002 applied to EVERY point,
+    // the screen rejected 31 of 35 real strips, because small height errors look like steep spots.
+    // REQ-002 now says how slope is measured (over 90 m), and this allows a little rough ground.
+    requirement def <'REQ-011'> RoughAreaAllowance {
+        doc /* No more than 5% of the airstrip's area shall have a local grade above 1.5%. */
+        subject strip : Airstrip;
+        require constraint { strip.roughAreaPct <= 5 }
     }
 
     // DEMO, PLANTED MISTAKE: the rule below allows 1.2, but REQ-003's text in requirements.json
@@ -135,6 +145,7 @@ package WindRunnerGroundOps {
     requirement turbineClearance : TurbineClearance;
     requirement windFarmProximity : WindFarmProximity;
     requirement suitableLandCover : SuitableLandCover;
+    requirement roughAreaAllowance : RoughAreaAllowance;
 
     // Traceability: each line below names the part RESPONSIBLE for meeting a requirement. The strip
     // meets the length and grade rules, the approach meets the clear-approach rule, and the site as a
@@ -147,4 +158,5 @@ package WindRunnerGroundOps {
     satisfy turbineClearance by candidateSite;
     satisfy windFarmProximity by candidateSite;
     satisfy suitableLandCover by candidateSite;
+    satisfy roughAreaAllowance by candidateSite.strip;
 }

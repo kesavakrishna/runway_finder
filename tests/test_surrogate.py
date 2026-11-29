@@ -55,8 +55,9 @@ class Resume(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(), "runs.csv")
         self.design = sm.sample_settings(10)
 
-    def save(self, settings):
-        pd.DataFrame([{**s, "n_sites": 1} for s in settings]).to_csv(self.path, index=False)
+    def save(self, settings, screen=None):
+        screen = screen or {k: sm.w.DEFAULT_SETTINGS[k] for k in sm.SCREEN_SETTINGS}
+        pd.DataFrame([{**s, **screen, "n_sites": 1} for s in settings]).to_csv(self.path, index=False)
 
     def test_no_file_means_nothing_done(self):
         self.assertEqual(sm.finished_runs(self.path, self.design), 0)
@@ -64,6 +65,10 @@ class Resume(unittest.TestCase):
     def test_partial_campaign_resumes(self):
         self.save(self.design[:4])                   # stopped after 4 of 10 runs
         self.assertEqual(sm.finished_runs(self.path, self.design), 4)
+
+    def test_runs_from_an_older_screen_are_not_reused(self):
+        self.save(self.design[:4], screen={"smooth_squares": 1, "allow_rough_pct": 0})   # before the fix
+        self.assertEqual(sm.finished_runs(self.path, self.design), 0)
 
     def test_runs_from_a_different_design_are_not_reused(self):
         self.save(sm.sample_settings(20)[:4])        # saved by --runs 20: different points
@@ -101,6 +106,28 @@ class Trend(unittest.TestCase):
         np.testing.assert_allclose(avg, 2 * grid)
         self.assertEqual((grid[0], grid[-1]), sm.BOUNDS["strip_length_m"])
 
+
+
+class FindingsWording(unittest.TestCase):
+    """The report's words must follow its numbers: no "by far" when two settings are nearly tied."""
+
+    def findings(self, top_drop, next_drop, small_miss, large_miss):
+        scores = {"Random forest": {"r2": 0.8, "mae": 4.0}, "Linear regression": {"r2": 0.6, "mae": 6.0}}
+        ranked = [("min_separation_m", top_drop, 0), ("max_slope_pct", next_drop, 0)]
+        trends = {"min_separation_m": ([2000, 10000], [40.0, 10.0])}
+        by_size = [("0-5", 30, small_miss), ("16+", 70, large_miss)]
+        return "\n".join(sm.findings_section(scores, ranked, trends, by_size, "It is unbiased."))
+
+    def test_a_near_tie_is_not_called_by_far(self):
+        text = self.findings(1.83, 1.79, 4.7, 5.7)
+        self.assertNotIn("by far", text)
+        self.assertIn("closely followed by", text)
+        self.assertIn("similar across sizes", text)
+
+    def test_a_clear_winner_is_called_by_far(self):
+        text = self.findings(2.0, 0.3, 2.0, 9.0)
+        self.assertIn("matters most by far", text)
+        self.assertIn("grows with the answer", text)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -40,7 +40,7 @@ class InAnEmptyFolder(unittest.TestCase):
     def test_report_builds_with_no_outputs_at_all(self):
         text = br.build()                               # nothing has been run in this folder
         self.assertIn("## At a glance", text)
-        self.assertEqual(text.count("not run yet"), 5)  # one per step
+        self.assertEqual(text.count("not run yet"), 6)  # one per step
         self.assertIn("Run `python site_report.py` to produce it", text)
 
     def test_an_unreadable_file_doesnt_sink_the_report(self):

@@ -5,12 +5,14 @@ Combine the latest outputs of every step into one Markdown file: project_report.
 It doesn't compute or ask the LLM anything new. It reads the files each step already wrote and
 puts them in one place, in the pipeline's order:
   - an "at a glance" table: one line per step, with its headline result
-  - 1. the GIS screen's settings, sites and map         (run_settings.json, windrunner_candidates.csv/.png)
+  - 1. the GIS screen's settings, sites and map, with each site's ground check
+                                                        (run_settings.json, windrunner_candidates.csv/.png)
   - 2. the LLM-written site report                      (site_report.md)
   - 3. the agent's trials and pick, and whether the pick meets the requirements
                                                         (agent_summary.md, agent_trace.json, agent_best_sites.png)
   - 4. the digital thread report                        (thread_report.md, traceability.csv, test_cases.json)
   - 5. the surrogate model report                       (surrogate_report.md, surrogate_trends.png)
+  - 6. the validation against real runways               (validation_report.md, validation_*.csv)
   - caveats that apply across the project
 Each section says which file it came from and when that file was produced, so stale results are
 easy to spot. A step that hasn't been run yet shows a note instead of failing the whole report.
@@ -89,9 +91,42 @@ def table(header, rows):
 # report is still built.
 def gis_headline():
     s = json.loads(read("run_settings.json"))
-    return (f"{s['n_sites']} sites; mean slope {s.get('best_mean_slope_pct', '-')} to "
+    line = (f"{s['n_sites']} sites; mean slope {s.get('best_mean_slope_pct', '-')} to "
             f"{s.get('worst_mean_slope_pct', '-')}%; {s['skipped_for_blocked_approach']} spots rejected "
             f"for a blocked approach")
+    return line + ground_check_note()
+
+
+def ground_check_note():
+    """'; ground check: 11 flat, 4 rough' when ground_check.py has run on the sites, else ''."""
+    import pandas as pd
+    if not exists("windrunner_candidates.csv"):
+        return ""
+    df = pd.read_csv(path("windrunner_candidates.csv"))
+    if "ground_check" not in df:
+        return ""
+    counts = df["ground_check"].value_counts()
+    return "; ground check: " + ", ".join(f"{n} {verdict}" for verdict, n in counts.items())
+
+
+def validation_headline():
+    """Check 1 (real runways accepted, terrain only) and check 2 (picks as flat as a real runway)."""
+    import pandas as pd
+    from ground_check import RUNWAY_YARDSTICK, as_flat_as_runways
+    runways = pd.read_csv(path("validation_runways.csv"))
+    runways = runways[runways["tested"]]
+    picks = pd.read_csv(path("validation_picks.csv")).dropna(subset=["flatness.median_slope_pct"])
+
+    def flat_share(option):
+        rows = picks[picks["option"] == option]
+        flat = sum(as_flat_as_runways({"median_slope_pct": r["flatness.median_slope_pct"],
+                                       "p95_slope_pct": r["flatness.p95_slope_pct"]}, RUNWAY_YARDSTICK)
+                   for _, r in rows.iterrows())
+        return f"{flat}/{len(rows)}"
+    accepted = {o: int(runways[f"options.{o}.terrain_ok"].sum()) for o in ("before", "after")}
+    return (f"real runways accepted: {accepted['before']}/{len(runways)} before the fix, "
+            f"{accepted['after']}/{len(runways)} after; picks as flat as a real runway: "
+            f"{flat_share('before')} before, {flat_share('after')} after")
 
 
 def site_report_headline():
@@ -134,7 +169,7 @@ def thread_headline():
 def surrogate_headline():
     text = read("surrogate_report.md")
     acc = re.search(r"R² ([\d.]+) and is off by ([\d.]+) sites", text)
-    top = re.search(r"\*\*(.+?) matters most by far", text)
+    top = re.search(r"\*\*(.+?) matters most", text)
     runs = re.search(r"(\d+) runs of the real screen", text)
     return (f"trained on {runs.group(1) if runs else '?'} real runs; R² {acc.group(1)}, off by "
             f"{acc.group(2)} sites on average; {top.group(1) if top else '?'} matters most")
@@ -164,12 +199,15 @@ def gis_section():
                   f"{s['strip_center_pixels']:,} possible center points; {s['skipped_for_blocked_approach']} "
                   f"spots were rejected because a turbine blocked the approach.", ""]
     df = pd.read_csv(path("windrunner_candidates.csv"))
+    ground = df["ground_check"] if "ground_check" in df else ["not run"] * len(df)
     rows = [[r.rank, r.approx_runway, f"{r.true_heading_deg:g}°", r.mean_slope_pct, r.end_to_end_grade_pct,
-             f"{r.elevation_m:,}", f"{r.nearest_turbine_m:,}", r.part77_penetrations, f"{r.lat:.5f}, {r.lon:.5f}"]
-            for r in df.itertuples()]
-    parts += ["**Candidate sites** (ranked by flatness):", "",
+             f"{r.elevation_m:,}", f"{r.nearest_turbine_m:,}", r.part77_penetrations,
+             "**rough**" if g == "rough" else g, f"{r.lat:.5f}, {r.lon:.5f}"]
+            for r, g in zip(df.itertuples(), ground)]
+    parts += ["**Candidate sites** (ranked by flatness; the ground check re-measures each one with USGS "
+              "bare-earth data, see `ground_check.py`):", "",
               table(["Rank", "Runway", "Heading", "Mean slope %", "End-to-end grade %", "Elevation m",
-                     "Nearest turbine m", "Blocking turbines", "Lat, lon"], rows), ""]
+                     "Nearest turbine m", "Blocking turbines", "Ground check", "Lat, lon"], rows), ""]
     if exists("windrunner_candidates.png"):
         parts += ["![Candidate sites](windrunner_candidates.png)", "",
                   "_Cyan: candidate runways, numbered by flatness. Black dots: turbines. Light orange: anywhere "
@@ -212,6 +250,13 @@ def thread_section():
         embed("thread_report.md")])
 
 
+def validation_section():
+    if not exists("validation_report.md"):
+        return missing("validation_report.md", "python validate.py")
+    note = source_note("validation_report.md", "validation_runways.csv", "validation_picks.csv")
+    return "\n".join([note, "", embed("validation_report.md")])
+
+
 def surrogate_section():
     if not exists("surrogate_report.md"):
         return missing("surrogate_report.md", "python surrogate_model.py")
@@ -222,6 +267,8 @@ def surrogate_section():
 CAVEATS = """\
 - **A screening tool, not engineering.** 30 m elevation data, a simplified approach surface, and no soil,
   drainage, ownership or wind data. Every site needs a proper survey.
+- **Validated on a small sample.** 35 real runways and one study area. The flatness fix was chosen on
+  those same runways, and the ground check flags sites the screen's 30 m data can't judge.
 - **LLM text is checked for invented numbers, not for reasoning.** The site report and the agent's
   explanations can still compare things wrongly; an engineer reviews them.
 - **The agent is only as good as its goal and feedback.** It can't choose settings outside what the
@@ -246,6 +293,8 @@ def build():
          glance(thread_headline, ["traceability.csv", "test_cases.json"])],
         ["5. Surrogate model (ML)", "a fast ML estimate of the screen, trained on its real runs",
          glance(surrogate_headline, ["surrogate_report.md"])],
+        ["6. Validation", "the screen against real runways, and its picks against bare-earth heights",
+         glance(validation_headline, ["validation_runways.csv", "validation_picks.csv"])],
     ]
     L = ["# WindRunner airstrip screen: project report", "",
          f"_Built {datetime.now().strftime('%Y-%m-%d %H:%M')} by `build_report.py` from the latest output of each "
@@ -264,6 +313,7 @@ def build():
          "## 3. Agent tuner (the LLM tunes the settings)", "", agent_section(), "",
          "## 4. Digital thread: requirements to verification", "", thread_section(), "",
          "## 5. Surrogate model (machine learning on the screen's runs)", "", surrogate_section(), "",
+         "## 6. Validation against the real world", "", validation_section(), "",
          "## Caveats across the project", "", CAVEATS, ""]
     return "\n".join(L)
 

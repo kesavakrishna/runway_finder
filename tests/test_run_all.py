@@ -20,15 +20,17 @@ def names(steps):
 class Plan(unittest.TestCase):
     def test_everything_in_readme_order(self):
         steps, skipped = run_all.plan(use_llm=True)
-        self.assertEqual(names(steps), ["GIS screen", "Site report (LLM)", "Agent tuner (LLM)",
-                                        "Digital thread", "Surrogate model (ML)", "Combined report"])
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Site report (LLM)",
+                                        "Agent tuner (LLM)", "Digital thread", "Surrogate model (ML)",
+                                        "Validation", "Combined report"])
         self.assertEqual(skipped, [])
 
     def test_no_llm_skips_llm_steps_and_runs_the_thread_rules_only(self):
         steps, skipped = run_all.plan(use_llm=False)
-        self.assertEqual(names(steps), ["GIS screen", "Digital thread", "Surrogate model (ML)", "Combined report"])
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Digital thread",
+                                        "Surrogate model (ML)", "Validation", "Combined report"])
         self.assertEqual([n for n, _ in skipped], ["Site report (LLM)", "Agent tuner (LLM)"])
-        thread = steps[1]
+        thread = steps[2]
         self.assertEqual(thread["args"], ["digital_thread.py", "--no-llm"])
         self.assertIsNone(thread["limit"])                 # rules-only takes seconds: no limit needed
 
@@ -52,7 +54,8 @@ class Plan(unittest.TestCase):
 
     def test_plan_does_not_change_the_step_list(self):
         run_all.plan(use_llm=False)                        # adds --no-llm to a copy, not the original
-        self.assertEqual(run_all.STEPS[3]["args"], ["digital_thread.py"])
+        thread = next(s for s in run_all.STEPS if s["name"] == "Digital thread")
+        self.assertEqual(thread["args"], ["digital_thread.py"])
 
 
 if __name__ == "__main__":

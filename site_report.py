@@ -48,12 +48,16 @@ end_to_end_grade_pct  elevation difference between the two runway ends divided b
 elevation_m           average ground elevation of the two runway ends, meters
 nearest_turbine_m     distance from the strip center to the closest wind turbine, meters
 part77_penetrations   turbines that poke through the simplified approach surface (0 = clear)
+ground_p95_slope_pct  slope of the roughest 5% of the strip, re-measured with USGS bare-earth 10 m data
+ground_check          "flat" if that ground is at least as flat as a typical real runway, "rough" if not
+                      (a rough site needs a closer look before anyone relies on it)
 """
 
 # Giving the model the known limits up front means its "What this screen cannot tell us" section
 # repeats real limits instead of inventing its own.
 LIMITATIONS = """\
-- Elevation is the 30 m Copernicus GLO-30 surface model (includes buildings and trees); too coarse for engineering.
+- Elevation is the 30 m Copernicus GLO-30 surface model (includes buildings and trees), smoothed over 90 m;
+  too coarse for engineering. The ground_check column re-measures each site with finer bare-earth data.
 - Land cover is ESA WorldCover 2021 at 10 m, resampled to 30 m; narrow roads are often missed.
 - No soil bearing strength, drainage, flood zones, wetlands, land ownership, roads, power lines, or airspace data yet.
 - Runway orientation was chosen for flatness, not for prevailing winds.
@@ -109,7 +113,8 @@ def build_messages(df, settings, notes):
     # Only the columns the report needs. x, y and angle_deg are left out because they're internal
     # numbers that would only distract the model.
     cols = ["rank", "approx_runway", "true_heading_deg", "mean_slope_pct", "end_to_end_grade_pct",
-            "elevation_m", "nearest_turbine_m", "part77_penetrations", "lat", "lon"]
+            "elevation_m", "nearest_turbine_m", "part77_penetrations", "ground_p95_slope_pct",
+            "ground_check", "lat", "lon"]
     # lat/lon rounded to 5 decimals (about 1 m): precise enough, with fewer digits to copy wrongly.
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)
     user = (f"Ranked candidate sites (CSV):\n{table}\n"

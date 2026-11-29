@@ -229,6 +229,7 @@ def check_consistency(req, entry):
 ATTRIBUTE_MAP = {
     "strip.lengthM": {"setting": "strip_length_m", "field": "strip_length_m"},
     "strip.maxPointGradePct": {"setting": "max_slope_pct", "field": None},
+    "strip.roughAreaPct": {"setting": "allow_rough_pct", "field": None},
     "strip.endToEndGradePct": {"field": "end_to_end_grade_pct"},
     "approach.turbinePenetrations": {"field": "part77_penetrations"},
     "site.distanceToNearestTurbineM": {">=": "min_turbine_clearance_m", "<=": "max_dist_to_turbine_m",

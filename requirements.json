@@ -14,7 +14,7 @@
      "text": "The airstrip shall provide a usable length of at least 1,830 m.",
      "source": "Aircraft performance (published WindRunner figure)", "type": "performance"},
     {"id": "REQ-002", "name": "Maximum local grade",
-     "text": "The airstrip ground slope shall not exceed 1.5% at any point along the strip.",
+     "text": "The airstrip's local ground slope, measured over 90 m, shall not exceed 1.5%.",
      "source": "Runway design practice", "type": "performance"},
     {"id": "REQ-003", "name": "Maximum end-to-end grade",
      "text": "The elevation difference between the two ends of the airstrip shall not exceed 1.0% of its length.",
@@ -39,6 +39,9 @@
      "source": "Aircraft operations", "type": "performance"},
     {"id": "REQ-010", "name": "Wind alignment",
      "text": "The airstrip shall be oriented so that crosswind components remain within aircraft limits for at least 95% of the time.",
-     "source": "Aircraft operations", "type": "performance"}
+     "source": "Aircraft operations", "type": "performance"},
+    {"id": "REQ-011", "name": "Rough area allowance",
+     "text": "No more than 5% of the airstrip's area shall have a local grade above 1.5%.",
+     "source": "Validation against real runways (validate.py): a strict every-point rule rejected most real strips", "type": "performance"}
   ]
 }

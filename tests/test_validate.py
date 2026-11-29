@@ -12,6 +12,7 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import ground_check as gc  # noqa: E402
 import validate as v  # noqa: E402
 import windrunner_strip_finder as w  # noqa: E402
 
@@ -30,19 +31,23 @@ def flat_grassland():
     return dem, landcover, xs, ys
 
 
-def score(dem, landcover, xs, ys):
-    return v.score_runway(dem, landcover, xs, ys, xs[CENTER], ys[CENTER], EAST, LENGTH_M)
+STRICT = v.OPTIONS["before"]             # every square <= 1.5%, no smoothing: the plain rule
+
+
+def score(dem, landcover, xs, ys, settings=STRICT):
+    """Check 1 on the made-up map. The strict rule by default, so each test changes one thing."""
+    return v.score_runway(dem, landcover, xs, ys, xs[CENTER], ys[CENTER], EAST, LENGTH_M, settings=settings)
 
 
 class Geometry(unittest.TestCase):
     def test_grid_angle_matches_the_screens_runway_direction(self):
         for angle in (0, 30, 105, 165):
             _, _, u = w.runway_ends(0, 0, angle)
-            self.assertAlmostEqual(v.grid_angle(u), angle, places=6)
+            self.assertAlmostEqual(gc.grid_angle(u), angle, places=6)
 
     def test_footprint_covers_the_runway_rectangle(self):
         _, _, xs, ys = flat_grassland()
-        under = v.footprint_mask(xs, ys, xs[CENTER], ys[CENTER], EAST, 300, width_m=90)
+        under = gc.footprint_mask(xs, ys, xs[CENTER], ys[CENTER], EAST, 300, width_m=90)
         # 300 m long -> 11 square centers (-150 ... +150); 90 m wide -> 3 (-30, 0, +30)
         self.assertEqual(under.sum(), 11 * 3)
 
@@ -66,6 +71,45 @@ class Scoring(unittest.TestCase):
         result = score(dem, landcover, xs, ys)
         self.assertFalse(result["found"])
         self.assertIn("built-up", v.why_rejected(result))
+
+    def test_a_narrow_rough_line_passes_only_with_an_allowance(self):
+        dem, landcover, xs, ys = flat_grassland()
+        dem[:, CENTER] += 1                 # a 1 m ridge line every nearby strip must cross
+        self.assertFalse(score(dem, landcover, xs, ys)["found"])
+        # It makes the 2 columns beside it steep: 6 of the strip's 60 squares, so 10% must be allowed.
+        self.assertTrue(score(dem, landcover, xs, ys, {**STRICT, "allow_rough_pct": 10})["found"])
+
+    def test_the_allowance_never_lets_a_runway_cross_buildings(self):
+        dem, landcover, xs, ys = flat_grassland()
+        landcover[:, CENTER] = 50           # a one-square-wide built-up line across the runway
+        self.assertFalse(score(dem, landcover, xs, ys, {**STRICT, "allow_rough_pct": 5})["found"])
+
+    def test_smoothing_hides_small_height_errors(self):
+        dem, landcover, xs, ys = flat_grassland()
+        dem += np.random.default_rng(0).normal(0, 0.5, dem.shape)    # random height errors of ~0.5 m
+        self.assertFalse(score(dem, landcover, xs, ys)["found"])
+        self.assertTrue(score(dem, landcover, xs, ys, {**STRICT, "smooth_squares": 3})["found"])
+
+    def test_flatness_of_a_tilted_plane(self):
+        dem, _, xs, ys = flat_grassland()
+        dem += (xs - xs[0]) * 0.01          # rises 1 m every 100 m to the east: a 1% slope everywhere
+        f = gc.flatness(dem, xs, ys, xs[CENTER], ys[CENTER], EAST, LENGTH_M)
+        self.assertAlmostEqual(f["median_slope_pct"], 1.0, places=2)
+        self.assertAlmostEqual(f["p95_slope_pct"], 1.0, places=2)
+        self.assertAlmostEqual(f["end_to_end_pct"], 1.0, places=2)
+
+    def test_a_pick_must_be_as_flat_as_a_typical_runway(self):
+        ruler = {"median_slope_pct": 0.8, "p95_slope_pct": 2.0}
+        self.assertTrue(gc.as_flat_as_runways({"median_slope_pct": 0.5, "p95_slope_pct": 1.5}, ruler))
+        self.assertFalse(gc.as_flat_as_runways({"median_slope_pct": 0.5, "p95_slope_pct": 2.5}, ruler))
+        self.assertFalse(gc.as_flat_as_runways({"median_slope_pct": 0.9, "p95_slope_pct": 1.5}, ruler))
+
+    def test_ground_check_verdicts(self):
+        flat = {"median_slope_pct": 0.5, "p95_slope_pct": 1.0}
+        rough = {"median_slope_pct": 0.5, "p95_slope_pct": gc.RUNWAY_YARDSTICK["p95_slope_pct"] + 1}
+        self.assertEqual(gc.verdict(flat), "flat")
+        self.assertEqual(gc.verdict(rough), "rough")
+        self.assertEqual(gc.verdict(None), "no data")
 
     def test_surface_groups(self):
         self.assertEqual(v.surface_group("ASPH-GRVL-F"), "paved")

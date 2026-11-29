@@ -54,8 +54,8 @@ class ParseModel(unittest.TestCase):
         """Runs before EACH test in this class, so every test starts from a freshly parsed model."""
         self.model = dt.parse_model(MODEL_TEXT)
 
-    def test_reads_the_seven_modeled_requirements(self):
-        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)])
+    def test_reads_the_eight_modeled_requirements(self):
+        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-011"])
 
     def test_reads_constraints(self):
         self.assertEqual(self.model["REQ-001"]["constraint"], {"attr": "strip.lengthM", "op": ">=", "value": 1830.0})
@@ -89,9 +89,10 @@ class ModelDrivesSettings(unittest.TestCase):
 
     def test_settings_come_from_the_model(self):
         settings, provenance = dt.derive_settings(dt.parse_model(MODEL_TEXT))
-        self.assertEqual(settings, {"strip_length_m": 1830.0, "max_slope_pct": 1.5,
+        self.assertEqual(settings, {"strip_length_m": 1830.0, "max_slope_pct": 1.5, "allow_rough_pct": 5.0,
                                     "min_turbine_clearance_m": 1000.0, "max_dist_to_turbine_m": 10000.0})
         self.assertEqual(provenance, {"strip_length_m": "REQ-001", "max_slope_pct": "REQ-002",
+                                      "allow_rough_pct": "REQ-011",
                                       "min_turbine_clearance_m": "REQ-005", "max_dist_to_turbine_m": "REQ-006"})
 
     def test_changing_the_model_changes_the_setting_and_is_flagged(self):
@@ -147,6 +148,12 @@ class CheckAnyRun(unittest.TestCase):
 
     def setUp(self):
         self.model = dt.parse_model(MODEL_TEXT)
+
+    def test_too_much_rough_ground_fails_req_011(self):
+        loose = {**dt.w.DEFAULT_SETTINGS, "allow_rough_pct": 10}
+        self.assertEqual(dt.check_run(self.model, loose, [site()])["REQ-011"][0], "FAIL")
+        normal = dict(dt.w.DEFAULT_SETTINGS)                    # the screen's default, 5%
+        self.assertEqual(dt.check_run(self.model, normal, [site()])["REQ-011"][0], "PASS (by design)")
 
     def test_the_agents_old_pick_fails_req_005(self):
         # The pick that exposed the problem: a 500 m clearance setting, so a site only 516 m from a turbine.

@@ -150,6 +150,27 @@ class EmptyReplyGuard(unittest.TestCase):
             llm.chat(MSG)
         self.assertIn("returned an empty reply (finish_reason='content_filter')", str(cm.exception.code))
 
+    def test_running_out_of_thinking_falls_back_to_thinking_off(self):
+        import llm
+        patcher, client = fake_openai(None, "length")
+        answer = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="an answer"),
+                                                          finish_reason="stop")])
+        ran_out = client.chat.completions.create.return_value
+        client.chat.completions.create.side_effect = [ran_out, ran_out, answer]   # out, out, then fine
+        with patcher, mock.patch("builtins.print"):
+            self.assertEqual(llm.chat(MSG), "an answer")
+        self.assertTrue(llm.wrote_without_thinking())
+        last = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(last["extra_body"], {"chat_template_kwargs": {"enable_thinking": False}})
+
+    def test_a_first_try_answer_is_not_marked(self):
+        import llm
+        patcher, client = fake_openai("fine", "stop")
+        with patcher:
+            llm.chat(MSG)
+        self.assertFalse(llm.wrote_without_thinking())
+        self.assertNotIn("extra_body", client.chat.completions.create.call_args.kwargs)
+
     # The next two are REGRESSION tests: they recreate the exact situation that used to crash
     # (a reply with no text) in the two real scripts, so the bug can't quietly come back.
 

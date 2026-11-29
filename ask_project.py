@@ -196,18 +196,18 @@ def ask(question, chat=llm.chat, tools=TOOLS, max_steps=MAX_STEPS):
     return checked_answer("I couldn't answer within the step limit.", question, calls, tools)
 
 
-def model_turn(chat, messages, tries=2):
+def model_turn(chat, messages):
     """
-    One reply from the model, or None if it fails twice. llm.chat() stops the program (SystemExit) when
-    the model thinks until its token limit without answering; in an interactive agent one bad turn
-    shouldn't end everything, so it gets one retry.
+    One reply from the model, or None if it can't give one. llm.chat() already retries when the model
+    runs out of thinking room (and finally tries with thinking off); if it still fails it stops the
+    program (SystemExit). In an interactive agent one failed turn shouldn't end everything, so it
+    becomes a clear message instead.
     """
-    for _ in range(tries):
-        try:
-            return chat(messages, temperature=TOOL_TEMPERATURE)
-        except SystemExit as e:
-            print(f"Model turn failed ({e}); {'retrying' if _ < tries - 1 else 'giving up'}.")
-    return None
+    try:
+        return chat(messages, temperature=TOOL_TEMPERATURE)
+    except SystemExit as e:
+        print(f"Model turn failed: {e}")
+        return None
 
 
 def checked_answer(answer, question, calls, tools):

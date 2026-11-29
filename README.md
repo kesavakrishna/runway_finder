@@ -104,9 +104,10 @@ Fixed copies from one run with default settings, in `examples/`. LLM output vari
   An earlier report passed the number check but made three wrong comparisons (it called 1,696 m "lower" than
   1,649 m, for one). Now the code works out every ranking and hands it to the LLM, and a comparison check
   flags wrong ranges, wrong "most/least" claims and backwards "higher/lower" claims; those old reports are
-  kept as test cases in `tests/fixtures/`. This one passes both checks. One vague phrase still gets through,
-  because there's no number to test: it calls rank 1's turbine at 2,970 m "relatively distant", but it's the
-  closest of the top 5. So an engineer still reads the text.
+  kept as test cases in `tests/fixtures/`. The report is written one section at a time, so a section that
+  needs a lot of thinking can't sink the whole report. Vague claims with no number to test still get through
+  (an earlier report called rank 1's turbine at 2,970 m "relatively distant", when it was the closest of the
+  top 5), so an engineer still reads the text, and `feedback_loop.py` turns what they catch into tests.
 - [`agent_summary.md`](examples/agent_summary.md): the agent's allowed ranges and the requirement behind each,
   every trial it ran with its reasoning, its pick, and the digital thread's requirements check of that pick.
 - [`thread_report.md`](examples/thread_report.md): the digital thread report: requirement quality, model-vs-text

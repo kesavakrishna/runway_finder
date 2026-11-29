@@ -1,6 +1,6 @@
 # WindRunner airstrip screen: project report
 
-_Built 2026-11-28 21:21 by `build_report.py` from the latest output of each step. The requirements and system model are illustrative, written for this demo; they are not Radia data._
+_Built 2026-11-29 10:42 by `build_report.py` from the latest output of each step. The requirements and system model are illustrative, written for this demo; they are not Radia data._
 
 A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could fit near the wind farms around Limon, Colorado; an LLM layer that writes about the results and tunes the screen; a small digital thread connecting requirements and a system model to the screen; and a machine-learning surrogate model trained on the screen's own runs.
 
@@ -19,7 +19,7 @@ A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could 
 
 ## 1. GIS screen: candidate sites
 
-_From `run_settings.json` (2026-11-28 21:07), `windrunner_candidates.csv` (2026-11-28 21:07), `windrunner_candidates.png` (2026-11-28 21:07)._
+_From `run_settings.json` (2026-11-28 21:54), `windrunner_candidates.csv` (2026-11-28 21:54), `windrunner_candidates.png` (2026-11-28 21:54)._
 
 **Settings used:**
 
@@ -62,42 +62,43 @@ _Cyan: candidate runways, numbered by flatness. Black dots: turbines. Light oran
 
 ## 2. Site report (written by the LLM)
 
-_From `site_report.md` (2026-11-28 21:20)._
+_From `site_report.md` (2026-11-29 10:41)._
 
 > Written by the LLM from the table above. The number check at the end confirms every number exists in the data, but not that each sentence uses it correctly (e.g. which site is steepest), so read the comparisons critically.
 
 #### Summary
-Fifteen candidate sites were screened for a 1,830 m semi-prepared airstrip, ranked by mean ground slope with flatter sites preferred. Per computed fact order, mean slopes range from 0.401% (rank 1, flattest) to 0.619% (rank 15, steepest), all falling within the 1.5% screening threshold. Turbine proximity varies from 1,006 m (rank 14, closest) to 9,961 m (rank 7, farthest), and four sites (ranks 3, 6, 10, 13) were flagged as rough by the ground check. The screen covers 34.36% of the evaluated area under the specified constraints.
+The 15 ranked candidate sites have mean slopes from 0.401% (rank 1) to 0.619% (rank 15), all within the 1.5% maximum slope threshold. The nearest turbine distance ranges from 1006 m (rank 14) to 9961 m (rank 7), and four sites (ranks 3, 6, 10, 13) were flagged as rough by the ground check. Elevation spans from 1584 m (rank 10) to 1769.7 m (rank 12), with end-to-end grades from 0.024% (rank 3) to 0.602% (rank 15). Data limitations include coarse 30 m elevation modeling and the need for finer bare-earth ground re-measurement in engineering design.
 
 #### Site-by-site notes
-Rank 1 has mean slope 0.401%, end-to-end grade 0.19%, elevation 1,649.4 m, nearest turbine 2,970 m, part 77 penetrations 0, ground p95 slope 1.01%, ground check flat. Per the fact order, this site is the flattest by mean slope.  
-Rank 2 has mean slope 0.457%, end-to-end grade 0.265%, elevation 1,653.2 m, nearest turbine 7,093 m, part 77 penetrations 0, ground p95 slope 1.07%, ground check flat.  
-Rank 3 has mean slope 0.474%, end-to-end grade 0.024% (smallest grade per fact order), elevation 1,731.8 m, nearest turbine 9,648 m, part 77 penetrations 0, ground p95 slope 2.27%, ground check rough. Per the fact order, this site achieves the smallest end-to-end grade.  
-Rank 4 has mean slope 0.49%, end-to-end grade 0.337%, elevation 1,696.4 m, nearest turbine 4,924 m, part 77 penetrations 0, ground p95 slope 1.35%, ground check flat.  
-Rank 5 has mean slope 0.491%, end-to-end grade 0.257%, elevation 1,686.5 m, nearest turbine 4,640 m, part 77 penetrations 0, ground p95 slope 1.31%, ground check flat.  
-Rank 6 has mean slope 0.5%, end-to-end grade 0.422%, elevation 1,652.2 m, nearest turbine 5,844 m, part 77 penetrations 0, ground p95 slope 2.31%, ground check rough. This site is flagged rough by the ground check.  
-Rank 7 has mean slope 0.5%, end-to-end grade 0.382%, elevation 1,649.7 m, nearest turbine 9,961 m (farthest per fact order), part 77 penetrations 0, ground p95 slope 1.17%, ground check flat. Per the fact order, this site is farthest from turbines.  
-Rank 8 has mean slope 0.513%, end-to-end grade 0.212%, elevation 1,685.1 m, nearest turbine 4,375 m, part 77 penetrations 0, ground p95 slope 1.32%, ground check flat.  
-Rank 9 has mean slope 0.53%, end-to-end grade 0.356%, elevation 1,720.1 m, nearest turbine 1,922 m (3rd closest per fact order: 14, 10, 9), part 77 penetrations 0, ground p95 slope 0.98% (smoothest per fact order), ground check flat. Per the fact order, this site has the smoothest ground p95.  
-Rank 10 has mean slope 0.542%, end-to-end grade 0.41%, elevation 1,584.0 m (lowest per fact order), nearest turbine 1,465 m (2nd closest per fact order: 14, 10), part 77 penetrations 0, ground p95 slope 3.84% (roughest per fact order), ground check rough. Per the fact order, this site has the lowest elevation and roughest ground p95.  
-Rank 11 has mean slope 0.551%, end-to-end grade 0.437%, elevation 1,619.5 m, nearest turbine 8,880 m, part 77 penetrations 0, ground p95 slope 1.06%, ground check flat.  
-Rank 12 has mean slope 0.578%, end-to-end grade 0.452%, elevation 1,769.7 m (highest per fact order), nearest turbine 7,270 m, part 77 penetrations 0, ground p95 slope 0.98%, ground check flat. Per the fact order, this site has the highest elevation.  
-Rank 13 has mean slope 0.59%, end-to-end grade 0.425%, elevation 1,713.9 m, nearest turbine 8,250 m, part 77 penetrations 0, ground p95 slope 3.63%, ground check rough. This site is flagged rough by the ground check.  
-Rank 14 has mean slope 0.607%, end-to-end grade 0.454%, elevation 1,621.9 m, nearest turbine 1,006 m (closest per fact order), part 77 penetrations 0, ground p95 slope 1.11%, ground check flat. Per the fact order, this site is closest to a turbine.  
-Rank 15 has mean slope 0.619% (steepest per fact order), end-to-end grade 0.602% (largest grade per fact order), elevation 1,664.7 m, nearest turbine 2,858 m, part 77 penetrations 0, ground p95 slope 1.04%, ground check flat. Per the fact order, this site is the steepest by mean slope and has the largest end-to-end grade.
+Rank 1: approx_runway 10/28, true heading 105.0°, mean slope 0.401% (the flattest per the screen's mean slope ranking), end-to-end grade 0.19%, elevation 1649.4 m, nearest turbine 2970 m, part77 penetrations 0, ground p95 slope 1.01%, ground check flat.  
+Rank 2: approx_runway 02/20, true heading 15.0°, mean slope 0.457%, end-to-end grade 0.265%, elevation 1653.2 m, nearest turbine 7093 m, part77 penetrations 0, ground p95 slope 1.07%, ground check flat.  
+Rank 3: approx_runway 18/36, true heading 0.0°, mean slope 0.474%, end-to-end grade 0.024% (the smallest grade per the screen's end-to-end grade ranking), elevation 1731.8 m, nearest turbine 9648 m, part77 penetrations 0, ground p95 slope 2.27%, ground check rough (flagged as rough per screen).  
+Rank 4: approx_runway 02/20, true heading 15.0°, mean slope 0.49%, end-to-end grade 0.337%, elevation 1696.4 m, nearest turbine 4924 m, part77 penetrations 0, ground p95 slope 1.35%, ground check flat.  
+Rank 5: approx_runway 08/26, true heading 75.0°, mean slope 0.491%, end-to-end grade 0.257%, elevation 1686.5 m, nearest turbine 4640 m, part77 penetrations 0, ground p95 slope 1.31%, ground check flat.  
+Rank 6: approx_runway 10/28, true heading 105.0°, mean slope 0.5%, end-to-end grade 0.422%, elevation 1652.2 m, nearest turbine 5844 m, part77 penetrations 0, ground p95 slope 2.31%, ground check rough (flagged as rough per screen).  
+Rank 7: approx_runway 15/33, true heading 150.0°, mean slope 0.5%, end-to-end grade 0.382%, elevation 1649.7 m, nearest turbine 9961 m (the farthest from turbines per the screen's turbine distance ranking), part77 penetrations 0, ground p95 slope 1.17%, ground check flat.  
+Rank 8: approx_runway 15/33, true heading 150.0°, mean slope 0.513%, end-to-end grade 0.212%, elevation 1685.1 m, nearest turbine 4375 m, part77 penetrations 0, ground p95 slope 1.32%, ground check flat.  
+Rank 9: approx_runway 03/21, true heading 30.0°, mean slope 0.53%, end-to-end grade 0.356%, elevation 1720.1 m, nearest turbine 1922 m, part77 penetrations 0, ground p95 slope 0.98% (the smoothest per the screen's ground p95 ranking), ground check flat.  
+Rank 10: approx_runway 06/24, true heading 60.0°, mean slope 0.542%, end-to-end grade 0.41%, elevation 1584.0 m (the lowest per the screen's elevation ranking), nearest turbine 1465 m (2nd closest per the screen's turbine distance ranking), part77 penetrations 0, ground p95 slope 3.84% (the roughest per the screen's ground p95 ranking), ground check rough (flagged as rough per screen).  
+Rank 11: approx_runway 14/32, true heading 135.0°, mean slope 0.551%, end-to-end grade 0.437%, elevation 1619.5 m, nearest turbine 8880 m, part77 penetrations 0, ground p95 slope 1.06%, ground check flat.  
+Rank 12: approx_runway 15/33, true heading 150.0°, mean slope 0.578%, end-to-end grade 0.452%, elevation 1769.7 m (the highest per the screen's elevation ranking), nearest turbine 7270 m, part77 penetrations 0, ground p95 slope 0.98%, ground check flat.  
+Rank 13: approx_runway 10/28, true heading 105.0°, mean slope 0.59%, end-to-end grade 0.425%, elevation 1713.9 m, nearest turbine 8250 m, part77 penetrations 0, ground p95 slope 3.63%, ground check rough (flagged as rough per screen).  
+Rank 14: approx_runway 08/26, true heading 75.0°, mean slope 0.607%, end-to-end grade 0.454%, elevation 1621.9 m, nearest turbine 1006 m (the closest per the screen's turbine distance ranking), part77 penetrations 0, ground p95 slope 1.11%, ground check flat.  
+Rank 15: approx_runway 10/28, true heading 105.0°, mean slope 0.619% (the steepest per the screen's mean slope ranking), end-to-end grade 0.602% (the largest grade per the screen's end-to-end grade ranking), elevation 1664.7 m, nearest turbine 2858 m, part77 penetrations 0, ground p95 slope 1.04%, ground check flat. (Note: elevation model smoothing and other screen limitations apply as per the known constraints.)
 
 #### Trade-offs between the top sites
-Considering the highest-ranked sites (ranks 1–5), trade-offs exist between mean slope, turbine proximity, and ground roughness. Per the fact order, ranks 1–3 hold the three flattest mean slopes (0.401%, 0.457%, 0.474%), with rank 3 also achieving the smallest end-to-end grade (0.024%). Rank 1 has relatively distant turbines at 2,970 m, whereas rank 14 (outside the top 5) is closest at 1,006 m; among the top 5, rank 5 offers turbine distance of 4,640 m. Ranks 6, 10, and 13 are flagged rough by the ground check, though rank 10’s roughness coincides with the lowest elevation (1,584.0 m) and roughest ground p95 (3.84%) per the fact order. Rank 9 has the smoothest ground p95 (0.98%) but a higher mean slope (0.53%). Overall, ranks 1 and 5 present the best combinations of flat mean slope and acceptable turbine separation within the top 5.
+
+Rank 1 provides the flattest mean slope at 0.401% but has a moderate end-to-end grade of 0.19% and elevation of 1,649.4 m with the nearest turbine 2,970 m away; rank 3 achieves the smallest end-to-end grade at 0.024% yet its mean slope of 0.474% is steeper and the ground check flags it as rough, while its nearest turbine stands at 9,648 m. The computed facts confirm that mean slope increases monotonically from rank 1 (0.401%) through 15 (0.619%), end-to-end grades range from 0.024% at rank 3 to 0.602% at rank 15, and turbine distances span from 1,006 m (rank 14) to 9,961 m (rank 7), with rank 1 at 2,970 m; additionally, sites ranked 3, 6, 10, and 13 are flagged as rough in ground check, indicating that even among top-ranked candidates, surface roughness may require closer engineering scrutiny. However, this screen does not evaluate soil bearing strength, drainage, flood zones, land ownership, earthwork feasibility, or precise airspace dimensions, and elevation data reflect a 30 m smoothed model rather than site-specific surveys, so final suitability should incorporate additional geotechnical and regulatory assessments.
 
 #### What this screen cannot tell us
-The screen has several known limitations. Elevation data are from the 30 m Copernicus GLO-30 surface model, smoothed over 90 m and including buildings and trees; the ground_check column re-measures with finer bare-earth data, but the model is too coarse for precise engineering. Land cover (ESA WorldCover 2021) at 10 m resampled to 30 m may miss narrow roads. No data are available on soil bearing strength, drainage, flood zones, wetlands, land ownership, roads, power lines, or detailed airspace/Part 77 dimensions. Runway orientation was chosen for flatness, not prevailing winds. No earthwork (cut-and-fill) estimates are provided. Aircraft performance at this elevation and temperature is not modeled. These factors limit the certainty of site suitability for final design.
+This screen cannot assess engineering suitability beyond the ranked geometric and turbine-clearance metrics; for example, it does not evaluate soil bearing strength, drainage, flood risk, land ownership, or airspace restrictions, all of which are absent from the data. Elevation values are based on the 30 m Copernicus GLO-30 model smoothed over 90 m (e.g., rank 10 at 1584 m and rank 12 at 1769.7 m), which is too coarse for precise earthwork, and the ground_check column re-measures roughness with finer bare-earth data, flagging ranks 3, 6, 10, and 13 as rough and in need of closer inspection. Runway orientation was chosen for flatness (flattest mean slope rank 1 at 0.401%, steepest rank 15 at 0.619%) rather than prevailing wind alignment. Nearest turbine distances span from 1006 m (rank 14) to 9961 m (rank 7), with Part 77 penetrations zero across all sites, but no other obstacle data are included. Approach-surface dimensions are approximate simplifications, not exact FAA Part 77 values, and no cut‑and‑fill earthwork estimates or aircraft performance modeling at these elevations and temperatures are provided. The screen also does not incorporate land cover details, flood zones, wetlands, or other environmental constraints, leaving significant gaps for final site approval.
 
 #### Recommended next checks
-1. Acquire high-resolution elevation data (e.g., LiDAR or bathymetric surveys) to replace the 30 m GLO-30 model and refine approach surface and earthwork calculations.  
-2. Conduct soil bearing capacity and drainage testing at candidate sites to assess ground stability for a semi-prepared strip.  
-3. Verify land ownership, lease agreements, and any jurisdictional restrictions for each top-ranked location.  
-4. Update turbine proximity and Part 77 clearance assessments with current aviation obstruction databases and site-specific wind farm layouts.  
-5. Model aircraft takeoff and landing performance under anticipated elevation and temperature conditions for the very large cargo aircraft.
+1. **Ground smoothness verification**: Sites ranked 3, 6, 10, and 13 are flagged "rough" by ground_check. Their ground_p95_slope_pct values (bare-earth re-measurement) are 2.27%, 2.31%, 3.84%, and 3.63% respectively. These sites require closer inspection with finer terrain data before being relied upon for a semi-prepared airstrip.  
+2. **Turbine proximity assessment**: Facts computed indicate rank 14 is closest to a turbine at 1,006 m and rank 7 is farthest at 9,961 m. All nearest_turbine_m values fall within the max_dist_to_turbine_m setting of 10,000 m, but rank 14's proximity warrants confirmation of turbine clearance and approach surface compatibility for the very large cargo aircraft.  
+3. **End-to-end grade variation**: Facts computed show the smallest end-to-end grade is rank 3 at 0.024% and the largest is rank 15 at 0.602%. This wide range (spanning from 0.024% to 0.602%) should be factored into site prioritization, with lower grades generally more favorable for a semi-prepared airstrip.  
+4. **Mean slope distribution**: Facts computed indicate mean slope increases from 0.401% at rank 1 to 0.619% at rank 15. All 15 sites have mean_slope_pct below the max_slope_pct setting of 1.5%, but the steady rise across ranks 1–15 indicates a clear gradient that can guide prioritization.  
+5. **Elevation model caveat**: Reported elevations (range 1,584 m to 1,769.7 m) derive from the 30 m Copernicus GLO-30 model, which includes buildings and trees and is smoothed over 90 m (facts computed: lowest elevation rank 10 at 1,584 m, highest rank 12 at 1,769.7 m). The ground_check column re-measures each site with finer bare-earth data; these raw elevations should not be used for precise engineering calculations without validation.
 
 ---
 #### Number check
@@ -153,7 +154,7 @@ _From `agent_summary.md` (2026-11-06 18:46), `agent_trace.json` (2026-11-06 18:4
 
 ## 4. Digital thread: requirements to verification
 
-_From `thread_report.md` (2026-11-28 21:07), `traceability.csv` (2026-11-28 21:07), `test_cases.json` (2026-11-28 21:07)._
+_From `thread_report.md` (2026-11-28 21:55), `traceability.csv` (2026-11-28 21:55), `test_cases.json` (2026-11-28 21:55)._
 
 > Most PASS results confirm the model's numbers really reached the screen, since the screen already filters by them. REQ-003 (end-to-end grade) is the one independent check: it's measured after the screen runs.
 
@@ -235,7 +236,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 ## 5. Surrogate model (machine learning on the screen's runs)
 
-_From `surrogate_report.md` (2026-11-28 21:08), `surrogate_runs.csv` (2026-11-28 20:07), `surrogate_trends.png` (2026-11-28 21:08)._
+_From `surrogate_report.md` (2026-11-28 21:56), `surrogate_runs.csv` (2026-11-28 20:07), `surrogate_trends.png` (2026-11-28 21:56)._
 
 A machine-learning model trained on runs of the real GIS screen, to predict how many distinct sites it finds for any combination of 5 settings.
 

@@ -33,6 +33,7 @@ Run:
 import json
 import os
 import re
+import time
 
 import pandas as pd
 
@@ -87,14 +88,20 @@ Rules you must follow:
 5. For any claim that a site is the most or least of something (closest, highest, flattest...), or that one
    value is higher or lower than another, use the "Facts computed by the code" below. Don't compare the
    numbers yourself.
-
-Write the report in Markdown with these sections:
-## Summary (3-4 sentences)
-## Site-by-site notes (one short paragraph per site)
-## Trade-offs between the top sites
-## What this screen cannot tell us
-## Recommended next checks (a short numbered list)
 """
+
+# The report's sections, written ONE AT A TIME: (heading, what goes in it). Asking for the whole report
+# in one call sometimes made the model think until it ran out of room and write nothing; a section is
+# a smaller job, and if one fails, only that section is retried (see llm.chat's fallback).
+SECTIONS = [
+    ("Summary", "3-4 sentences"),
+    ("Site-by-site notes", "one short paragraph per site"),
+    ("Trade-offs between the top sites", "one paragraph"),
+    ("What this screen cannot tell us", "one paragraph"),
+    ("Recommended next checks", "a short numbered list"),
+]
+NO_THINKING_NOTE = ("_(The model ran out of thinking room twice here, so this section was written with "
+                    "thinking off, which makes more mistakes. The checks below cover it like the rest.)_")
 
 
 def load_inputs(folder="."):
@@ -145,7 +152,12 @@ def ranking_facts(df):
     return "\n".join(lines)
 
 
-def build_messages(df, settings, notes):
+def section_instruction(heading, what):
+    return (f"\nWrite ONLY this one section of the report, in Markdown. Start with exactly this heading:\n"
+            f"## {heading}\nLength: {what}.\n")
+
+
+def build_messages(df, settings, notes, section=SECTIONS[0]):
     """
     Build the two messages sent to the model: the system message (rules) and one user message
     holding everything it needs: the table, what each column means, the settings, the known
@@ -166,7 +178,8 @@ def build_messages(df, settings, notes):
             f"Known limitations of this screen:\n{LIMITATIONS}\n"
             f"Analyst notes from checking satellite imagery (may be empty):\n{notes or '(none)'}\n\n"
             "Write the report now.")
-    return [{"role": "system", "content": SYSTEM + lessons_section()}, {"role": "user", "content": user}]
+    system = SYSTEM + section_instruction(*section) + lessons_section()
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 LESSONS_FILE = "lessons.json"
@@ -267,7 +280,9 @@ def unverified_numbers(text, allowed):
 #   a backwards comparison              "1,696 m ... lower than 1,649 m"
 # It can't check a claim with no numbers in it ("rank 1 has the greatest clearance"); the facts
 # handed to the model are what prevent those.
-VALUE = r"(\d[\d,]*(?:\.\d+)?)\s?(%|km|m)(?![a-z])"       # a number WITH a unit: 1,649.4 m or 0.401%
+# A number WITH a unit: 1,649.4 m or 0.401%. It must not start inside another number: without that,
+# "lowest elevation at 1584 m" was read as the word "158" and the value "4 m".
+VALUE = r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?(%|km|m)(?![a-z])"
 VALUE_RE = re.compile(VALUE)
 RANGE_RE = re.compile(rf"\b(?:from|between)\s+{VALUE}(?:\s*\(ranks?[^)]*\))?\s+(?:to|and)\s+{VALUE}", re.I)
 # "Most/least" words, and whether they mean the low or the high end of a column. "nearest" is left out
@@ -332,6 +347,11 @@ def wrong_extremes(text, df):
             continue
         for m in EXTREME_RE.finditer(clause):
             word, raw = m.group(1).lower(), m.group(2)
+            # "ordered from smallest to largest are ranks 3 (0.024%), ..." reads out an order, it
+            # doesn't call rank 3 the largest. (That wording comes from the facts the code hands over.)
+            reads_out_an_order = re.search(r"\bto\s*$", clause[:m.start()], re.I)
+            if reads_out_an_order:
+                continue
             ends = []          # the end this claim names, for each column holding the value
             for col in RANKED_COLUMNS:
                 values = df[col].dropna() if col in df.columns else []
@@ -373,11 +393,51 @@ def check_sections(report, df, settings, notes):
     return check, len(bad), len(wrong)
 
 
+def write_sections(df, settings, notes, chat=llm.chat):
+    """
+    The report, one section per call, with all the calls sent at once. The sections don't depend on
+    each other, and the time is spent waiting for the model, so the report takes as long as its
+    slowest section instead of all of them added up (about 1 minute instead of 4).
+      - A section written with thinking off (llm.chat's last fallback) is marked.
+      - If the service refuses calls for coming too many at once, those sections are written again,
+        one at a time.
+      - If a section can't be written at all, llm.chat stops the program, so the old site_report.md
+        is kept rather than replaced by a report with a hole in it.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from openai import RateLimitError
+
+    def write(section):
+        start = time.time()
+        text = chat(build_messages(df, settings, notes, section), temperature=0.2).strip()
+        if chat is llm.chat and llm.wrote_without_thinking():     # read in the same thread as the call
+            text += "\n\n" + NO_THINKING_NOTE
+        # The report takes as long as its slowest section, so say which one that was.
+        print(f"  {section[0]}: done in {time.time() - start:.0f} s")
+        return text
+
+    def write_or_wait(section):
+        try:
+            return write(section)
+        except RateLimitError:
+            return None              # too many calls at once: written again below, on its own
+
+    print(f"  writing all {len(SECTIONS)} sections at once ...")
+    with ThreadPoolExecutor(max_workers=len(SECTIONS)) as pool:
+        parts = list(pool.map(write_or_wait, SECTIONS))      # map keeps the sections in order
+    for i, section in enumerate(SECTIONS):
+        if parts[i] is None:
+            print(f"  {section[0]}: refused (too many calls at once); writing it on its own ...")
+            parts[i] = write(section)
+    return "\n\n".join(parts)
+
+
 def main():
     """Load the inputs, ask the model for the report, check its numbers, and save site_report.md."""
     df, settings, notes = load_inputs()
-    print(f"Writing a report for {len(df)} sites with {llm.DEFAULT_MODEL} ...")
-    report = llm.chat(build_messages(df, settings, notes), temperature=0.2)
+    print(f"Writing a report for {len(df)} sites with {llm.DEFAULT_MODEL}, section by section ...")
+    report = write_sections(df, settings, notes)
 
     # The report is saved even when a check fails: the checks FLAG problems for a person to review,
     # they don't block the report.

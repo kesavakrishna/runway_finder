@@ -116,7 +116,10 @@ def propose_lesson(entry, chat):
     table = pd.DataFrame(entry["sites"]).to_csv(index=False)
     prompt = LESSON_PROMPT.format(sentence=entry["sentence"], why=entry["why"], table=table,
                                   categories=", ".join(CATEGORIES))
-    data = parse_json(chat([{"role": "user", "content": prompt}], temperature=LESSON_TEMPERATURE))
+    # Thinking off: naming a category and writing one sentence is a simple job, and this way it's
+    # fast and can't run out of room. The harness checks the reply either way (lesson_problem).
+    reply = chat([{"role": "user", "content": prompt}], temperature=LESSON_TEMPERATURE, thinking=False)
+    data = parse_json(reply)
     problem = lesson_problem(data)
     if problem:
         return {"note": f"LLM proposal rejected: {problem}"}, None

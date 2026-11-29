@@ -25,6 +25,7 @@ Optional: set NIM_MODEL to try a different model from the NIM catalog.
 """
 
 import os
+import threading
 
 from dotenv import load_dotenv
 
@@ -39,8 +40,19 @@ NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_MODEL = os.environ.get("NIM_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 
 
+# Whether the last reply chat() returned was written with thinking turned off, because thinking ran
+# out of room. Kept per thread: site_report.py writes its sections in parallel threads, and one
+# section's fallback mustn't mark another. Read it with wrote_without_thinking().
+_last = threading.local()
+
+
+def wrote_without_thinking():
+    """True if the last chat() reply in this thread was written with thinking off (the fallback)."""
+    return getattr(_last, "no_thinking", False)
+
+
 # Reasoning models spend tokens thinking before they answer, so leave plenty of room.
-def chat(messages, model=DEFAULT_MODEL, temperature=0.2, max_tokens=16000):
+def chat(messages, model=DEFAULT_MODEL, temperature=0.2, max_tokens=16000, thinking=True, fallback=True):
     """
     Send a list of {"role": ..., "content": ...} messages and return the reply text.
 
@@ -51,6 +63,12 @@ def chat(messages, model=DEFAULT_MODEL, temperature=0.2, max_tokens=16000):
                  This model THINKS before it answers, and that hidden thinking counts toward the limit.
                  With the old limit of 2,000 it spent everything thinking and returned no text at all,
                  which crashed site_report.py. 16,000 leaves room for both.
+    thinking     False turns the hidden thinking off: about 4x faster and it can't run out of room,
+                 but it makes more mistakes. Measured on the site report: 4 wrong comparisons without
+                 thinking, 0-1 with it. Fine for simple steps, like sorting feedback into a category.
+    fallback     how much thinking a request needs varies a lot: the same site report took 9,300
+                 thinking tokens once and ran past 16,000 the next time. So when thinking runs out of
+                 room, try once more, then once with thinking off, before giving up.
     """
     from openai import OpenAI       # imported here, not at the top, so it's only needed when a call is made
 
@@ -60,15 +78,28 @@ def chat(messages, model=DEFAULT_MODEL, temperature=0.2, max_tokens=16000):
         raise SystemExit("Set NVIDIA_API_KEY in a .env file next to llm.py, or in your terminal "
                          "(free key at build.nvidia.com).")
     client = OpenAI(base_url=NIM_BASE_URL, api_key=key)
-    resp = client.chat.completions.create(model=model, messages=messages,
-                                          temperature=temperature, max_tokens=max_tokens)
+    attempts = [True, True, False] if thinking and fallback else [thinking]
+    for i, think in enumerate(attempts):
+        text, finish = one_call(client, model, messages, temperature, max_tokens, think)
+        if text:
+            _last.no_thinking = thinking and not think
+            return text
+        # finish_reason says why the model stopped: "stop" = it finished normally,
+        # "length" = it hit max_tokens. No text + "length" means it ran out while still thinking.
+        if finish != "length":
+            raise SystemExit(f"{model} returned an empty reply (finish_reason={finish!r}).")
+        if i < len(attempts) - 1:
+            mode = "with thinking" if attempts[i + 1] else "with thinking OFF"
+            print(f"{model} ran out of room while thinking; trying again {mode}.")
+    raise SystemExit(f"{model} used all max_tokens={max_tokens} thinking and never wrote an answer. "
+                     "Raise max_tokens in llm.py, or pick a different model with NIM_MODEL.")
+
+
+def one_call(client, model, messages, temperature, max_tokens, think):
+    """One request. Returns (reply text or None, finish_reason)."""
+    # NIM's switch for this model's thinking. (A "/no_think" line in the prompt was tested and ignored.)
+    extra = {} if think else {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    resp = client.chat.completions.create(model=model, messages=messages, temperature=temperature,
+                                          max_tokens=max_tokens, **extra)
     choice = resp.choices[0]        # the API can return several alternative replies; we ask for one
-    text = choice.message.content
-    # finish_reason says why the model stopped: "stop" = it finished normally,
-    # "length" = it hit max_tokens. No text + "length" means it ran out while still thinking.
-    if not text:
-        if choice.finish_reason == "length":
-            raise SystemExit(f"{model} used all max_tokens={max_tokens} thinking and never wrote an answer. "
-                             "Raise max_tokens in llm.py, or pick a different model with NIM_MODEL.")
-        raise SystemExit(f"{model} returned an empty reply (finish_reason={choice.finish_reason!r}).")
-    return text
+    return choice.message.content, choice.finish_reason

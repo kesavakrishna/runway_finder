@@ -24,7 +24,7 @@ SITES = pd.read_csv(os.path.join(ROOT, "tests", "fixtures", "sites_for_report.cs
 
 
 def replying(reply):
-    return lambda messages, temperature=None: reply
+    return lambda messages, temperature=None, thinking=True: reply
 
 
 class EveryFlaggedMistakeStaysCaught(unittest.TestCase):

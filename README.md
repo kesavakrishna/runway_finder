@@ -13,6 +13,11 @@ The requirements and system model are illustrative, written for this demo. They 
 runways, numbered by flatness (#1 is flattest); black dots are wind turbines; light orange is anywhere a strip fits.
 The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typical real runway.*
 
+## How it fits together
+
+![How the pieces fit together: public data and requirements feed the screen; its sites are checked against
+the real world; an LLM layer reads every result through one data layer; decisions go to a change log](docs/architecture.svg)
+
 ## Files
 
 | File | What it does |

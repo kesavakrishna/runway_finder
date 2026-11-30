@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 600" width="1140" height="600"
+     font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#1f2933">
+  <title>How the WindRunner airstrip screen fits together</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52606d"/>
+    </marker>
+    <style>
+      .box { stroke-width: 1.5; rx: 8; }
+      .data { fill: #eef2f7; stroke: #7b8794; }
+      .screen { fill: #e6f4ea; stroke: #2f8f4e; }
+      .real { fill: #fff3e0; stroke: #c26a00; }
+      .llm { fill: #f1ecfb; stroke: #6b46c1; }
+      .se { fill: #e8f1fb; stroke: #2b6cb0; }
+      .out { fill: #ffffff; stroke: #52606d; stroke-dasharray: 5 4; }
+      .head { font-size: 15px; font-weight: 700; fill: #323f4b; }
+      .name { font-weight: 700; }
+      .note { fill: #52606d; }
+      .wire { stroke: #52606d; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+      .bus { stroke: #52606d; stroke-width: 1.5; fill: none; }
+      .result { fill: #2f8f4e; }
+    </style>
+  </defs>
+  <rect width="1140" height="600" fill="#ffffff"/>
+
+  <!-- column headings -->
+  <text class="head" x="20" y="32">Public data and requirements</text>
+  <text class="head" x="280" y="32">The screen</text>
+  <text class="head" x="570" y="32">Checked against reality</text>
+  <text class="head" x="860" y="32">LLM, with a harness</text>
+
+  <!-- column A: public data -->
+  <rect class="box data" x="20" y="50" width="200" height="52"/>
+  <text x="32" y="72"><tspan class="name">Elevation</tspan></text>
+  <text class="note" x="32" y="91">Copernicus DEM, 30 m</text>
+  <rect class="box data" x="20" y="112" width="200" height="52"/>
+  <text x="32" y="134"><tspan class="name">Land cover</tspan></text>
+  <text class="note" x="32" y="153">ESA WorldCover</text>
+  <rect class="box data" x="20" y="174" width="200" height="52"/>
+  <text x="32" y="196"><tspan class="name">Wind turbines</tspan></text>
+  <text class="note" x="32" y="215">USGS turbine database</text>
+  <rect class="box data" x="20" y="236" width="200" height="52"/>
+  <text x="32" y="258"><tspan class="name">Winds</tspan></text>
+  <text class="note" x="32" y="277">Limon airport, 5 years</text>
+
+  <!-- column A: systems engineering inputs -->
+  <rect class="box se" x="20" y="330" width="200" height="52"/>
+  <text x="32" y="352"><tspan class="name">Requirements</tspan></text>
+  <text class="note" x="32" y="371">stands in for Jama</text>
+  <rect class="box se" x="20" y="392" width="200" height="52"/>
+  <text x="32" y="414"><tspan class="name">System model</tspan></text>
+  <text class="note" x="32" y="433">SysML v2 text file</text>
+
+  <!-- column B: the GIS screen -->
+  <rect class="box screen" x="280" y="50" width="230" height="238"/>
+  <text x="294" y="74"><tspan class="name">GIS screen</tspan></text>
+  <text class="note" x="294" y="98">slope under 1.5% (smoothed)</text>
+  <text class="note" x="294" y="118">open land: no water or buildings</text>
+  <text class="note" x="294" y="138">1,830 m runway, every heading</text>
+  <text class="note" x="294" y="158">approach ramp clear (Part 77)</text>
+  <text class="note" x="294" y="178">1 to 10 km from a turbine</text>
+  <text class="note" x="294" y="198">crosswind coverage at least 95%</text>
+  <rect x="294" y="226" width="202" height="46" rx="6" class="result"/>
+  <text x="395" y="254" text-anchor="middle" fill="#ffffff" font-weight="700">15 ranked sites</text>
+
+  <!-- column B: digital thread -->
+  <rect class="box se" x="280" y="330" width="230" height="114"/>
+  <text x="294" y="354"><tspan class="name">Digital thread</tspan></text>
+  <text class="note" x="294" y="378">model sets the screen's settings</text>
+  <text class="note" x="294" y="398">results verify 9 requirements</text>
+  <text class="note" x="294" y="418">break one with a slider: it fails</text>
+
+  <!-- column C: checks against the real world -->
+  <rect class="box real" x="570" y="50" width="230" height="66"/>
+  <text x="584" y="74"><tspan class="name">Ground check</tspan></text>
+  <text class="note" x="584" y="94">USGS 3DEP bare earth, earthwork</text>
+  <text class="note" x="584" y="110">11 flat, 4 rough</text>
+  <rect class="box real" x="570" y="130" width="230" height="66"/>
+  <text x="584" y="154"><tspan class="name">Validation</tspan></text>
+  <text class="note" x="584" y="174">22 of 35 real runways accepted</text>
+  <text class="note" x="584" y="190">45 of 65 held out (never tuned on)</text>
+  <rect class="box real" x="570" y="210" width="230" height="66"/>
+  <text x="584" y="234"><tspan class="name">Aerial photos</tspan></text>
+  <text class="note" x="584" y="254">USDA NAIP, checked by eye:</text>
+  <text class="note" x="584" y="270">fences, gullies, dirt roads</text>
+
+  <!-- column D: the LLM layer -->
+  <rect class="box llm" x="860" y="50" width="240" height="56"/>
+  <text x="874" y="73"><tspan class="name">Data layer</tspan></text>
+  <text class="note" x="874" y="93">one door to every source, dated</text>
+  <rect class="box llm" x="860" y="122" width="240" height="72"/>
+  <text x="874" y="145"><tspan class="name">Site report</tspan></text>
+  <text class="note" x="874" y="165">code computes facts, LLM writes</text>
+  <text class="note" x="874" y="183">number and comparison checks</text>
+  <rect class="box llm" x="860" y="210" width="240" height="56"/>
+  <text x="874" y="233"><tspan class="name">Ask agent</tspan></text>
+  <text class="note" x="874" y="253">calls tools; its numbers are checked</text>
+  <rect class="box llm" x="860" y="282" width="240" height="56"/>
+  <text x="874" y="305"><tspan class="name">Feedback loop</tspan></text>
+  <text class="note" x="874" y="325">an engineer approves each lesson</text>
+  <rect class="box llm" x="860" y="354" width="240" height="56"/>
+  <text x="874" y="377"><tspan class="name">Evals</tspan></text>
+  <text class="note" x="874" y="397">many runs on frozen data</text>
+
+  <!-- bottom row: what people use, and the audit trail -->
+  <rect class="box out" x="20" y="490" width="490" height="70"/>
+  <text x="34" y="515"><tspan class="name">What people use</tspan></text>
+  <text class="note" x="34" y="537">Streamlit app: Screen, Ask, Review, Validation tabs; project_report.md</text>
+  <rect class="box out" x="570" y="490" width="530" height="70"/>
+  <text x="584" y="515"><tspan class="name">Change log</tspan></text>
+  <text class="note" x="584" y="537">every decision that changed the project: what, who, when and why</text>
+
+  <!-- wires: data into the screen -->
+  <path class="wire" d="M220,76 H278"/>
+  <path class="wire" d="M220,138 H278"/>
+  <path class="wire" d="M220,200 H278"/>
+  <path class="wire" d="M220,262 H278"/>
+  <!-- requirements and model into the thread, thread to and from the screen -->
+  <path class="wire" d="M220,356 H278"/>
+  <path class="wire" d="M220,418 H278"/>
+  <path class="wire" d="M375,330 V290"/>
+  <path class="wire" d="M415,290 V328"/>
+  <text class="note" x="300" y="314" font-size="12">settings</text>
+  <text class="note" x="422" y="314" font-size="12">results</text>
+  <!-- the screen's sites out to each check -->
+  <path class="wire" d="M510,83 H568"/>
+  <path class="wire" d="M510,163 H568"/>
+  <path class="wire" d="M510,243 H568"/>
+  <!-- every result into the data layer -->
+  <path class="bus" d="M800,83 H830 M800,163 H830 M800,243 H830 M510,387 H830 M830,387 V78"/>
+  <path class="wire" d="M830,78 H858"/>
+  <!-- the data layer feeds the report and the agent -->
+  <path class="bus" d="M1100,78 H1122 V238"/>
+  <path class="wire" d="M1122,158 H1102"/>
+  <path class="wire" d="M1122,238 H1102"/>
+  <!-- decisions into the change log -->
+  <path class="wire" d="M980,410 V488"/>
+  <text class="note" x="988" y="455" font-size="12">lessons, evals, fixes</text>
+  <!-- the app reads it all -->
+  <path class="wire" d="M265,444 V488"/>
+  <text class="note" x="273" y="472" font-size="12">every result, with its source and date</text>
+</svg>

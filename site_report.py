@@ -33,6 +33,7 @@ Run:
 import json
 import os
 import re
+import sys
 import time
 
 import pandas as pd
@@ -162,11 +163,11 @@ def section_instruction(heading, what):
             f"## {heading}\nLength: {what}.\n")
 
 
-def build_messages(df, settings, notes, section=SECTIONS[0]):
+def build_messages(df, settings, notes, section=SECTIONS[0], checked_claims=""):
     """
     Build the two messages sent to the model: the system message (rules) and one user message
     holding everything it needs: the table, what each column means, the settings, the known
-    limits, and your notes.
+    limits, and your notes. `checked_claims` (from claims.py) are comparisons the code has verified.
     """
     # Only the columns the report needs. x, y and angle_deg are left out because they're internal
     # numbers that would only distract the model.
@@ -180,7 +181,9 @@ def build_messages(df, settings, notes, section=SECTIONS[0]):
             f"Column meanings:\n{DATA_DICTIONARY}\n"
             f"Facts computed by the code (use these for every most/least and higher/lower claim):\n"
             f"{ranking_facts(df)}\n\n"
-            f"Settings and summary for this run (JSON):\n{json.dumps(settings, indent=2)}\n\n"
+            + (f"Checked claims (the code verified each one; every most/least, higher/lower or range "
+               f"statement you make must be one of these):\n{checked_claims}\n\n" if checked_claims else "")
+            + f"Settings and summary for this run (JSON):\n{json.dumps(settings, indent=2)}\n\n"
             f"Known limitations of this screen:\n{LIMITATIONS}\n"
             f"Analyst notes from checking satellite imagery (may be empty):\n{notes or '(none)'}\n\n"
             "Write the report now.")
@@ -417,6 +420,9 @@ def wrong_extremes(clause, df, where=""):
     return bad
 
 
+COLUMN_NAME_SHARE_RE = re.compile(r"\b(roughest|steepest)[\s-]+5\s?%", re.I)
+
+
 def wrong_comparisons(text, df):
     """
     Every wrong range, extreme and backwards comparison in the report, as (part, why) pairs. Each claim
@@ -424,7 +430,10 @@ def wrong_comparisons(text, df):
     rank 1 has the highest grade" is judged within ranks 1-5.
     """
     bad = []
-    for sentence in SENTENCE_RE.split(plain(text)):
+    # "the roughest 5% of the ground (0.98%)" names a column: its 5% isn't a value, its "roughest" isn't
+    # a claim that this site is the roughest
+    text = COLUMN_NAME_SHARE_RE.sub("rough-share", plain(text))
+    for sentence in SENTENCE_RE.split(text):
         so_far = ""
         for clause in CLAUSE_RE.split(sentence):
             so_far += clause + " "
@@ -458,7 +467,7 @@ def check_sections(report, df, settings, notes):
     return check, len(bad), len(wrong)
 
 
-def write_sections(df, settings, notes, chat=llm.chat):
+def write_sections(df, settings, notes, chat=llm.chat, checked_claims=""):
     """
     The report, one section per call, with all the calls sent at once. The sections don't depend on
     each other, and the time is spent waiting for the model, so the report takes as long as its
@@ -475,7 +484,8 @@ def write_sections(df, settings, notes, chat=llm.chat):
 
     def write(section):
         start = time.time()
-        text = chat(build_messages(df, settings, notes, section), temperature=0.2).strip()
+        messages = build_messages(df, settings, notes, section, checked_claims)
+        text = chat(messages, temperature=0.2).strip()
         if chat is llm.chat and llm.wrote_without_thinking():     # read in the same thread as the call
             text += "\n\n" + NO_THINKING_NOTE
         # The report takes as long as its slowest section, so say which one that was.
@@ -502,11 +512,18 @@ def main():
     """Load the inputs, ask the model for the report, check its numbers, and save site_report.md."""
     df, settings, notes = load_inputs()
     print(f"Writing a report for {len(df)} sites with {llm.DEFAULT_MODEL}, section by section ...")
-    report = write_sections(df, settings, notes)
+    with_claims = "--claims" in sys.argv          # see claims.py: comparisons stated as data first
+    if with_claims:
+        import claims
+        report, claim_results = claims.write_report(df, settings, notes)
+    else:
+        report = write_sections(df, settings, notes)
 
     # The report is saved even when a check fails: the checks FLAG problems for a person to review,
     # they don't block the report.
     check, n_bad, n_wrong = check_sections(report, df, settings, notes)
+    if with_claims:
+        check += claims.claims_section(claim_results)
     with open("site_report.md", "w", encoding="utf-8") as f:
         f.write("# WindRunner airstrip screen: site report\n\n" + report + check + "\n")
     print(f"Saved site_report.md - {n_bad} unverified number(s), {n_wrong} wrong comparison(s)")

@@ -1,6 +1,6 @@
 # WindRunner airstrip screen: project report
 
-_Built 2026-11-29 15:50 by `build_report.py` from the latest output of each step. The requirements and system model are illustrative, written for this demo; they are not Radia data._
+_Built 2026-11-29 17:18 by `build_report.py` from the latest output of each step. The requirements and system model are illustrative, written for this demo; they are not Radia data._
 
 A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could fit near the wind farms around Limon, Colorado; an LLM layer that writes about the results and tunes the screen; a small digital thread connecting requirements and a system model to the screen; and a machine-learning surrogate model trained on the screen's own runs.
 
@@ -513,7 +513,7 @@ None.
 
 ## 7. Evals and decisions
 
-_From `eval_results.json` (2026-11-29 13:27)._
+_From `eval_results.json` (2026-11-29 17:17)._
 
 Each eval writes the site report several times and scores every run with the project's own checks. Rows marked (re-scored) are the same saved reports, scored again after the checks improved.
 
@@ -534,17 +534,25 @@ Each eval writes the site report several times and scores every run with the pro
 | after lessons L1+L2 (frozen data) (re-scored) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.83 (0-3) | 0/6 |
 | model: nemotron-3-ultra-550b (frozen data) (re-scored) | nemotron-3-ultra-550b-a55b | frozen snapshot | 1.0 (0-3) | 0/4 |
 | before lessons (re-scored) | nemotron-3.5-lightning-30b-a3b | latest screen run | 1.0 (0-3) | 0/5 |
+| text only, L1+L2 (Nov 29) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.12 (0-1) | 0/8 |
+| claims first, L1+L2 (Nov 29) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.5 (0-2) | 0/8 |
+| text only, L1+L2 (Nov 29) (re-scored) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.12 (0-1) | 0/8 |
+| claims first, L1+L2 (Nov 29) (re-scored) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.25 (0-2) | 0/8 |
+| before lessons (frozen data) (re-scored) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.0 (0-0) | 0/6 |
+| after lessons L1+L2 (frozen data) (re-scored) | nemotron-3.5-lightning-30b-a3b | frozen snapshot | 0.83 (0-3) | 0/6 |
+| model: nemotron-3-ultra-550b (frozen data) (re-scored) | nemotron-3-ultra-550b-a55b | frozen snapshot | 1.0 (0-3) | 0/4 |
+| before lessons (re-scored) | nemotron-3.5-lightning-30b-a3b | latest screen run | 1.0 (0-3) | 0/5 |
 
 **Recent decisions** (newest first; every one is in `change_log.jsonl`):
 
-- 2026-11-29 15:50, validation, by Claude: Held-out check: the flatness fix accepts 45/65 runways in western Kansas and Nebraska it was never tuned on (14/65 before), against 22/35 in Colorado. Nothing changed after seeing them.
-- 2026-11-29 13:31, note, by engineer: Ask agent fix: it answered "what if the clearance were 500 m?" from the site list and wrongly said every requirement still passes; lowering the setting below 1,000 m breaks REQ-005 whatever the sites are. Its instructions now send changed-setting questions to the what_if tool, and the eval now requires that tool for that question. Re-run: 8/8.
-- 2026-11-29 13:30, eval, by engineer: ask agent: 8/8 questions answered right; model nvidia/nemotron-3.5-lightning-30b-a3b
-- 2026-11-29 13:27, note, by engineer: Final eval reading (all reports re-scored with the final checks): 0.45 wrong comparisons per report without lessons (11 reports), 0.83 with L1+L2 (6), 1.00 for nemotron-3-ultra-550b with lessons (4). With a spread of 1.1 per report, about 19 runs per condition would be needed to see a difference of 1; none of these differ meaningfully. The bigger model first scored 3.5, but nearly all of that was the checker misreading its richer wording (ordinals like 'second-smallest', non-breaking hyphens, '9 648' with a narrow space). The mistral-large-4 comparison was stopped by a low-memory shutdown and not rerun.
-- 2026-11-29 13:27, eval, by engineer: before lessons (re-scored): 1.0 wrong comparisons per report (range 0-3), 0 failed of 5 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 0 approved lesson(s)
-- 2026-11-29 13:27, eval, by engineer: model: nemotron-3-ultra-550b (frozen data) (re-scored): 1.0 wrong comparisons per report (range 0-3), 0 failed of 4 runs; model nvidia/nemotron-3-ultra-550b-a55b; 2 approved lesson(s)
-- 2026-11-29 13:26, eval, by engineer: after lessons L1+L2 (frozen data) (re-scored): 0.83 wrong comparisons per report (range 0-3), 0 failed of 6 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 2 approved lesson(s)
-- 2026-11-29 13:26, eval, by engineer: before lessons (frozen data) (re-scored): 0.0 wrong comparisons per report (range 0-0), 0 failed of 6 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 0 approved lesson(s)
+- 2026-11-29 17:18, fix, by Claude: Comparison check: "roughest 5%" in a column name is no longer read as a value or as a claim to be the roughest (3 false alarms in the claims-first eval). Every eval re-scored.
+- 2026-11-29 17:18, decision, by Claude: Claims first (claims.py) stays off by default: 0.25 wrong comparisons per report against 0.12 without (8 each, not a measurable difference) and 70% slower. 192 of 194 claims were true when stated as data, so the mistakes happen in the prose. Next: prose that cites its claims.
+- 2026-11-29 17:17, eval, by engineer: before lessons (re-scored): 1.0 wrong comparisons per report (range 0-3), 0 failed of 5 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 0 approved lesson(s)
+- 2026-11-29 17:17, eval, by engineer: model: nemotron-3-ultra-550b (frozen data) (re-scored): 1.0 wrong comparisons per report (range 0-3), 0 failed of 4 runs; model nvidia/nemotron-3-ultra-550b-a55b; 2 approved lesson(s)
+- 2026-11-29 17:17, eval, by engineer: after lessons L1+L2 (frozen data) (re-scored): 0.83 wrong comparisons per report (range 0-3), 0 failed of 6 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 2 approved lesson(s)
+- 2026-11-29 17:17, eval, by engineer: before lessons (frozen data) (re-scored): 0.0 wrong comparisons per report (range 0-0), 0 failed of 6 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 0 approved lesson(s)
+- 2026-11-29 17:17, eval, by engineer: claims first, L1+L2 (Nov 29) (re-scored): 0.25 wrong comparisons per report (range 0-2), 0 failed of 8 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 2 approved lesson(s)
+- 2026-11-29 17:17, eval, by engineer: text only, L1+L2 (Nov 29) (re-scored): 0.12 wrong comparisons per report (range 0-1), 0 failed of 8 runs; model nvidia/nemotron-3.5-lightning-30b-a3b; 2 approved lesson(s)
 
 ## Caveats across the project
 

@@ -883,5 +883,561 @@
     "fallbacks": 0
    }
   ]
+ },
+ {
+  "label": "text only, L1+L2 (Nov 29)",
+  "time": "2026-11-29 16:48",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "data": "frozen snapshot",
+  "claims_first": false,
+  "lessons": [
+   "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
+   "Always define and validate the comparison scope for relative claims against the report's ranked dataset."
+  ],
+  "summary": {
+   "runs": 8,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   },
+   "unverified_numbers": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   },
+   "fallbacks": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   },
+   "seconds": {
+    "mean": 114.75,
+    "min": 43,
+    "max": 212
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "seconds": 80
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "seconds": 171
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "seconds": 89
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 1,
+    "fallbacks": 0,
+    "seconds": 99
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "seconds": 159
+   },
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 1,
+    "seconds": 212
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "seconds": 65
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "seconds": 43
+   }
+  ]
+ },
+ {
+  "label": "claims first, L1+L2 (Nov 29)",
+  "time": "2026-11-29 17:15",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "data": "frozen snapshot",
+  "claims_first": true,
+  "lessons": [
+   "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
+   "Always define and validate the comparison scope for relative claims against the report's ranked dataset."
+  ],
+  "summary": {
+   "runs": 8,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 0.5,
+    "min": 0,
+    "max": 2
+   },
+   "unverified_numbers": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   },
+   "fallbacks": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   },
+   "false_claims": {
+    "mean": 0.25,
+    "min": 0,
+    "max": 1
+   },
+   "seconds": {
+    "mean": 198.5,
+    "min": 127,
+    "max": 299
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 0,
+    "claims": 20,
+    "seconds": 141
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 0,
+    "claims": 25,
+    "seconds": 160
+   },
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 1,
+    "false_claims": 0,
+    "claims": 25,
+    "seconds": 242
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 0,
+    "claims": 24,
+    "seconds": 156
+   },
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 1,
+    "claims": 25,
+    "seconds": 127
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 0,
+    "claims": 25,
+    "seconds": 299
+   },
+   {
+    "wrong_comparisons": 2,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 0,
+    "claims": 25,
+    "seconds": 196
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0,
+    "false_claims": 1,
+    "claims": 25,
+    "seconds": 267
+   }
+  ]
+ },
+ {
+  "label": "text only, L1+L2 (Nov 29) (re-scored)",
+  "time": "2026-11-29 17:17",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "lessons": [
+   "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
+   "Always define and validate the comparison scope for relative claims against the report's ranked dataset."
+  ],
+  "data": "frozen snapshot",
+  "summary": {
+   "runs": 8,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   },
+   "unverified_numbers": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   },
+   "fallbacks": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 1,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 1
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   }
+  ]
+ },
+ {
+  "label": "claims first, L1+L2 (Nov 29) (re-scored)",
+  "time": "2026-11-29 17:17",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "lessons": [
+   "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
+   "Always define and validate the comparison scope for relative claims against the report's ranked dataset."
+  ],
+  "data": "frozen snapshot",
+  "summary": {
+   "runs": 8,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 0.25,
+    "min": 0,
+    "max": 2
+   },
+   "unverified_numbers": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   },
+   "fallbacks": {
+    "mean": 0.12,
+    "min": 0,
+    "max": 1
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 2,
+    "unverified_numbers": 0,
+    "fallbacks": 1
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   }
+  ]
+ },
+ {
+  "label": "before lessons (frozen data) (re-scored)",
+  "time": "2026-11-29 17:17",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "lessons": [],
+  "data": "frozen snapshot",
+  "summary": {
+   "runs": 6,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   },
+   "unverified_numbers": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   },
+   "fallbacks": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   }
+  ]
+ },
+ {
+  "label": "after lessons L1+L2 (frozen data) (re-scored)",
+  "time": "2026-11-29 17:17",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "lessons": [
+   "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
+   "Always define and validate the comparison scope for relative claims against the report's ranked dataset."
+  ],
+  "data": "frozen snapshot",
+  "summary": {
+   "runs": 6,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 0.83,
+    "min": 0,
+    "max": 3
+   },
+   "unverified_numbers": {
+    "mean": 0.17,
+    "min": 0,
+    "max": 1
+   },
+   "fallbacks": {
+    "mean": 0.17,
+    "min": 0,
+    "max": 1
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 3,
+    "unverified_numbers": 0,
+    "fallbacks": 1
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 2,
+    "unverified_numbers": 1,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   }
+  ]
+ },
+ {
+  "label": "model: nemotron-3-ultra-550b (frozen data) (re-scored)",
+  "time": "2026-11-29 17:17",
+  "model": "nvidia/nemotron-3-ultra-550b-a55b",
+  "lessons": [
+   "Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.",
+   "Always define and validate the comparison scope for relative claims against the report's ranked dataset."
+  ],
+  "data": "frozen snapshot",
+  "summary": {
+   "runs": 4,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 1.0,
+    "min": 0,
+    "max": 3
+   },
+   "unverified_numbers": {
+    "mean": 0.25,
+    "min": 0,
+    "max": 1
+   },
+   "fallbacks": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 1,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 3,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   }
+  ]
+ },
+ {
+  "label": "before lessons (re-scored)",
+  "time": "2026-11-29 17:17",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "lessons": [],
+  "data": "latest screen run",
+  "summary": {
+   "runs": 5,
+   "failures": 0,
+   "wrong_comparisons": {
+    "mean": 1.0,
+    "min": 0,
+    "max": 3
+   },
+   "unverified_numbers": {
+    "mean": 0.0,
+    "min": 0,
+    "max": 0
+   },
+   "fallbacks": {
+    "mean": 0.2,
+    "min": 0,
+    "max": 1
+   }
+  },
+  "runs": [
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 3,
+    "unverified_numbers": 0,
+    "fallbacks": 1
+   },
+   {
+    "wrong_comparisons": 1,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   },
+   {
+    "wrong_comparisons": 0,
+    "unverified_numbers": 0,
+    "fallbacks": 0
+   }
+  ]
  }
 ]

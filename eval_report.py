@@ -19,6 +19,7 @@ LIMIT
 Run:
   python eval_report.py --runs 6 --frozen --label "before lessons"
   NIM_MODEL=<another model> python eval_report.py --runs 5 --label "other model"     (compare models)
+  python eval_report.py --runs 8 --frozen --claims --label "claims first"          (see claims.py)
 Each run's report is kept in eval_runs/ to read through.
 """
 
@@ -29,6 +30,7 @@ import re
 import time
 
 import change_log
+import claims
 import llm
 import site_report as sr
 
@@ -37,17 +39,22 @@ RUNS_DIR = "eval_runs"
 # A fixed copy of the screen's results. Comparing two evals on the latest results would mix the change
 # being tested with any change in the data since (this happened once: wind columns arrived mid-eval).
 FROZEN_DATA = os.path.join("tests", "fixtures", "frozen_eval")
-METRICS = ("wrong_comparisons", "unverified_numbers", "fallbacks", "seconds")
+METRICS = ("wrong_comparisons", "unverified_numbers", "fallbacks", "false_claims", "seconds")
 
 
-def score_run(df, settings, notes):
+def score_run(df, settings, notes, with_claims=False):
     """Write one report and score it. A run that fails entirely is scored as a failure, not dropped."""
     start = time.time()
+    extra = {}
     try:
-        text = sr.write_sections(df, settings, notes)
+        if with_claims:            # claims.py: comparisons stated as data, checked, then written up
+            text, results = claims.write_report(df, settings, notes)
+            extra = {"false_claims": sum(holds is False for _, holds, _ in results), "claims": len(results)}
+        else:
+            text = sr.write_sections(df, settings, notes)
     except SystemExit as e:                # llm.chat gave up: count it, keep evaluating
         return {"failed": str(e), "seconds": round(time.time() - start)}, None
-    return {**score_text(text, df, settings, notes), "seconds": round(time.time() - start)}, text
+    return {**score_text(text, df, settings, notes), **extra, "seconds": round(time.time() - start)}, text
 
 
 def score_text(text, df, settings, notes):
@@ -93,20 +100,20 @@ def summarize(runs):
     return out
 
 
-def evaluate(label, n_runs, frozen=False):
+def evaluate(label, n_runs, frozen=False, with_claims=False):
     """`frozen` evaluates on the saved snapshot in tests/fixtures/, so two evals compare like with like."""
     df, settings, notes = sr.load_inputs(FROZEN_DATA if frozen else ".")
     os.makedirs(RUNS_DIR, exist_ok=True)
     runs = []
     for i in range(1, n_runs + 1):
-        run, text = score_run(df, settings, notes)
+        run, text = score_run(df, settings, notes, with_claims)
         runs.append(run)
         print(f"run {i}/{n_runs}: {run}", flush=True)
         if text:
             with open(os.path.join(RUNS_DIR, f"{safe_name(label)}_{i}.md"), "w", encoding="utf-8") as f:
                 f.write(text)
     return {"label": label, "time": time.strftime("%Y-%m-%d %H:%M"), "model": llm.DEFAULT_MODEL,
-            "data": "frozen snapshot" if frozen else "latest screen run",
+            "data": "frozen snapshot" if frozen else "latest screen run", "claims_first": with_claims,
             "lessons": sr.approved_lessons(), "summary": summarize(runs), "runs": runs}
 
 
@@ -140,8 +147,10 @@ def main():
                     help="score the saved reports of --label again with today's checks (no LLM calls)")
     ap.add_argument("--frozen", action="store_true",
                     help="use the saved data snapshot, so a before/after pair differs only in your change")
+    ap.add_argument("--claims", action="store_true", help="write each report claims-first (claims.py)")
     args = ap.parse_args()
-    save(rescore(args.label, args.frozen) if args.rescore else evaluate(args.label, args.runs, args.frozen))
+    save(rescore(args.label, args.frozen) if args.rescore
+         else evaluate(args.label, args.runs, args.frozen, args.claims))
 
 
 if __name__ == "__main__":

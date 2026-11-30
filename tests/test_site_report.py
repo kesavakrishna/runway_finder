@@ -123,6 +123,15 @@ class MadeUpSentences(unittest.TestCase):
         self.assertEqual(sr.unverified_numbers("From closest to farthest: ranks 14,10,9,15,1.", allowed), [])
         self.assertEqual(sr.unverified_numbers("Its 95th-percentile slope is 1.01%.", allowed), [])
 
+    def test_the_5_in_a_column_name_is_not_a_value(self):
+        # From real claims-first reports, both true: "5%" names the column, it isn't compared.
+        self.assertEqual(self.check("Rank 9's roughest 5% of the ground (bare-earth) (0.98%) is lower than "
+                                    "rank 10's (3.84%)."), [])
+        self.assertEqual(self.check("Rank 1's roughest-5% ground slope (1.01%) is lower than rank 10's "
+                                    "(3.84%)."), [])
+        self.assertEqual(len(self.check("Rank 10's roughest 5% of the ground (3.84%) is lower than rank 9's "
+                                        "(0.98%).")), 1)                     # still caught when backwards
+
     def test_reading_out_an_order_is_not_an_extreme_claim(self):
         # From a real report: correct, but "largest" sits right before rank 3's (smallest) value.
         text = "End-to-end grades ordered from smallest to largest are ranks 3 (0.024%), 1, 8, 15 (0.602%)."

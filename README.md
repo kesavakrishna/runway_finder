@@ -34,6 +34,7 @@ The ground check flags 4 of the 15 (ranks 3, 6, 10 and 13) as rougher than a typ
 | `wind.py` | Five years of hourly winds at Limon's airport (Iowa Environmental Mesonet): each site's share of hours with a crosswind of 20 knots or less for its heading. That's how REQ-010 is verified. |
 | `change_log.py` | The change log (`change_log.jsonl`): every decision that changed how the project behaves (lessons approved or rejected, rule changes, eval results), with when, who and why. Shown in the app's Review tab. |
 | `eval_report.py` | Scores the LLM-written report over several runs with the project's own checks (wrong comparisons, unverified numbers, fallbacks, failures, time), so a change such as an approved lesson or a different model shows its effect in numbers. |
+| `claims.py` | Claims first (`python site_report.py --claims`): the model states its comparisons as JSON, the code checks each one exactly, and the report is written from the true ones only. Checking data instead of reading prose needs no patterns for new phrasings. |
 | `eval_agent.py` | Scores the ask agent on questions whose answers the code works out from the data. |
 | `llm.py` | Small helper for NVIDIA NIM (OpenAI-compatible API). |
 | `run_all.py` | Runs every step below in order with one command, then prints a summary of what worked. |
@@ -189,6 +190,15 @@ and the change log. What the first experiment taught:
   grade") with typographic hyphens and spaces ("9 648 m"). The checks judged those wrongly, so they were taught
   scopes, ordinals and typography, and every eval was re-scored on its saved reports with the final checks.
   Comparisons run on a frozen data snapshot, so only the change being tested differs.
+- **Does writing claims first help?** (`claims.py`, 8 reports each, same day, same data.) Not measurably:
+  0.25 wrong comparisons per report with claims first, 0.12 without, and it took 70% longer (about 200 s
+  against 115 s). But it showed *where* the mistakes happen: stated as data, 192 of 194 claims were true,
+  and the code caught the other 2 before writing. The mistakes come later, in the prose, where the model
+  says things that aren't on its own checked list. So the next step is prose that cites its claims, not
+  better claims. It stays off by default (`--claims`).
+- **The lessons, again, with more runs:** 0.43 per report with L1+L2 (14 reports over two days), against 0.45
+  without (11). No effect. The same setup scored 0.83 one afternoon and 0.12 the next, which is why one eval
+  of 6 runs proves little.
 
 ## Tests
 

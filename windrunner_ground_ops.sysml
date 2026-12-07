@@ -80,9 +80,6 @@ package WindRunnerGroundOps {
         require constraint { strip.maxPointGradePct <= 1.5 }
     }
 
-    // Added after validate.py tested the screen on real runways: with REQ-002 applied to EVERY point,
-    // the screen rejected 31 of 35 real strips, because small height errors look like steep spots.
-    // REQ-002 now says how slope is measured (over 90 m), and this allows a little rough ground.
     // Added when real wind data (wind.py) made REQ-010 measurable. Its text used to say "within aircraft
     // limits", which no one could check; it now names 20 knots, the FAA design value for the largest
     // aircraft (the WindRunner's own limit isn't public). The 20 lives in wind.py; this checks the 95%.
@@ -92,6 +89,9 @@ package WindRunnerGroundOps {
         require constraint { strip.windCoveragePct >= 95 }
     }
 
+    // Added after validate.py tested the screen on real runways: with REQ-002 applied to EVERY point,
+    // the screen rejected 31 of 35 real strips, because small height errors look like steep spots.
+    // REQ-002 now says how slope is measured (over 90 m), and this allows a little rough ground.
     requirement def <'REQ-011'> RoughAreaAllowance {
         doc /* No more than 5% of the airstrip's area shall have a local grade above 1.5%. */
         subject strip : Airstrip;
@@ -138,10 +138,9 @@ package WindRunnerGroundOps {
         require constraint { site.landCoverClass in (20, 30, 40, 60) }
     }
 
-    // REQ-008, REQ-009 and REQ-010 are not modeled yet.
-    // DEMO, PLANTED GAP: digital_thread.py reports these three as "not in model". REQ-008 and
-    // REQ-009 are too vague to turn into a rule yet; REQ-010 is well written, but checking it needs
-    // wind data the screen doesn't have.
+    // REQ-008 and REQ-009 are not modeled yet.
+    // DEMO, PLANTED GAP: digital_thread.py reports both as "not in model": they are too vague to turn
+    // into a rule yet. (REQ-010 was in the same state until wind.py brought real wind data.)
 
     // ------------------------------------------------------------------ usages and traceability
     // The actual site being screened, built from the Site blueprint above.

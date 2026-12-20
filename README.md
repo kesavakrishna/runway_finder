@@ -34,6 +34,7 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods (REQ-012). |
 | `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
 | `place.py` | Where the screen looks: Limon by default, or any town or coordinates in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
+| `scan_state.py` | Runs the screen over every wind farm in a state and ranks all the sites in one list. |
 | `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports), and 65 held-out ones in Kansas and Nebraska? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
 | `project_data.py` | The data layer: one place to read every source (requirements, model, sites, validation, the agent's trials, the surrogate's runs), each with the file it came from and when that file was last written. |
 | `ask_project.py` | Ask the project a question in plain English. An agent answers by calling tools built on the data layer (or by running the real screen for a what-if), so the code computes every fact. The harness refuses unknown tools, limits the steps, checks every number in the answer against the tool results, and lists the sources it used. |
@@ -86,6 +87,22 @@ Also: `--skip-ml` (skip the surrogate model, whose first run is the slowest step
 tests at the end), `--dry-run` (show the plan only). Each step runs as its own program, so one failing
 doesn't stop the rest, and an LLM step that gets stuck on a network problem is stopped after 10-20 minutes.
 Without an API key, the LLM steps are skipped automatically.
+
+## Scan a whole state
+
+```
+python scan_state.py CO        # Colorado: about 6 minutes the first time, about 1 minute after that
+```
+
+A site must be within 10 km of a wind turbine, so most of a state never needs downloading. The scan covers the turbines
+with as few Limon-sized areas as it can (36 for Colorado's 3,320 turbines), runs the same screen on each, 4 at a time,
+and merges the sites into one list. The best 40 also get the ground check and soil check (`--check 100` for more).
+
+![Airstrip sites near Colorado's wind farms](examples/colorado_sites.png)
+
+Colorado has 395 sites. Of the 40 flattest, 39 pass both checks, most of them near the Kansas border. All 15 Limon
+sites turn up again in the same spots, but the best of them ranks only 88th in the state. The full list:
+[`colorado_sites.csv`](examples/colorado_sites.csv).
 
 ## Run, in order
 

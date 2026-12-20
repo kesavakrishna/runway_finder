@@ -1,0 +1,82 @@
+"""
+Tests for scan_state.py: which areas it loads and how it merges them. No internet: the turbines and sites
+are made up. Run from the project folder:
+    python -m unittest discover tests -v
+"""
+import os
+import sys
+import unittest
+from unittest import mock
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import place  # noqa: E402
+import scan_state as ss  # noqa: E402
+
+
+def site(lon, lat, slope):
+    return {"rank": 1, "lon": lon, "lat": lat, "mean_slope_pct": slope, "nearest_turbine_m": 9000}
+
+
+def fails_for_2(job):
+    """Runs in another process, so it has to be a plain function of this module."""
+    if job == 2:
+        raise OSError("no internet")
+    return job * 10
+
+
+class Cover(unittest.TestCase):
+    def test_every_turbines_whole_surroundings_are_on_one_map(self):
+        rng = np.random.default_rng(0)
+        for south, north in ((26, 30), (37, 41), (45, 49)):                   # Texas to the Canadian border
+            lon, lat = rng.uniform(-104, -100, 300), rng.uniform(south, north, 300)
+            boxes = [place.bbox_around(*center) for center in ss.cover(lon, lat)]
+            for x, y in zip(lon, lat):
+                far_lat = ss.w.MAX_DIST_TO_TURBINE_M / 1000 / place.KM_PER_DEGREE
+                far_lon = far_lat / np.cos(np.radians(y))
+                self.assertTrue(any(b[0] <= x - far_lon and x + far_lon <= b[2] and
+                                    b[1] <= y - far_lat and y + far_lat <= b[3] for b in boxes))
+
+    def test_one_wind_farm_needs_one_area(self):
+        lon, lat = np.array([-103.0, -102.9, -102.95]), np.array([39.0, 39.05, 39.1])
+        self.assertEqual(len(ss.cover(lon, lat)), 1)
+
+
+class Merge(unittest.TestCase):
+    TURBINE = np.array([-103.0]), np.array([39.0])
+
+    def test_the_flattest_site_wins_and_copies_from_overlapping_areas_go(self):
+        sites = [site(-103.00, 39.03, 0.6), site(-103.00, 39.031, 0.4), site(-103.07, 39.00, 0.5)]
+        kept = ss.merge(sites, *self.TURBINE)
+        self.assertEqual([(s["rank"], s["mean_slope_pct"]) for s in kept], [(1, 0.4), (2, 0.5)])
+        self.assertAlmostEqual(kept[0]["nearest_turbine_m"], 3441, delta=5)       # measured again, not the 9,000
+
+    def test_a_site_near_only_another_states_turbines_is_dropped(self):
+        self.assertEqual(ss.merge([site(-103.3, 39.0, 0.4)], *self.TURBINE), [])          # 26 km away
+
+    def test_a_site_just_under_the_minimum_clearance_is_dropped(self):
+        self.assertEqual(ss.merge([site(-103.0, 39.0 + 0.992 / 111, 0.4)], *self.TURBINE), [])     # 992 m
+        self.assertEqual(len(ss.merge([site(-103.0, 39.0 + 1.01 / 111, 0.4)], *self.TURBINE)), 1)
+
+    def test_distances_are_right(self):
+        # Limon to Denver airport is about 106 km by the great circle
+        self.assertAlmostEqual(ss.km_between(-103.69, 39.26, [-104.67], [39.86])[0], 107.5, delta=1.5)
+
+
+class Failures(unittest.TestCase):
+    def test_an_area_that_fails_is_reported_and_the_rest_still_finish(self):
+        done, failed = ss.run_areas(fails_for_2, [1, 2, 3])
+        self.assertEqual(done, {0: 10, 2: 30})
+        self.assertEqual(failed, [(1, "OSError: no internet")])
+
+    def test_an_area_without_soil_or_wind_data_is_tried_again(self):
+        replies = [({0: (["a"], []), 1: (["old"], ["winds"])}, []), ({0: (["new"], [])}, [])]
+        with mock.patch.object(ss, "run_areas", side_effect=replies) as run:
+            done, _ = ss.scan(["here", "there"])
+        self.assertEqual(done, {0: (["a"], []), 1: (["new"], [])})
+        self.assertEqual(run.call_args.args[1], ["there"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

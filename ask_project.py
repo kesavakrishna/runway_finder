@@ -51,7 +51,8 @@ def tool_sites(rank=None):
         df = df[df["rank"] == int(rank)]
         if df.empty:
             return {"error": f"no site with rank {rank}; ranks go from 1 to {len(pdata.load('sites'))}"}
-    return {"sites": df.to_dict("records")}
+        return {"sites": df.to_dict("records")}
+    return {"sites": df.to_dict("records"), "counted_by_the_code": sr.check_facts(df)}
 
 
 def tool_requirements():
@@ -261,6 +262,7 @@ def checked_answer(answer, question, calls, tools):
     seen = " ".join(json.dumps(c["result"], default=str) for c in calls) + " " + question
     allowed = {float(n.replace(",", "")) for n in sr.NUM_RE.findall(seen)}
     allowed |= {n / 1000 for n in allowed}           # meters -> kilometers
+    allowed.add(77)                                  # "Part 77" is the name of an FAA rule, not a value
     used = sorted({s for c in calls if c["tool"] in tools for s in tools[c["tool"]][3]})
     wrong = []
     if "sites" in used:

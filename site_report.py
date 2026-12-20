@@ -15,7 +15,8 @@ in it passed. So two more steps cover comparisons:
   3. The code works out the comparisons itself (who is closest, highest, flattest..., and the full
      order) and hands them to the model as facts, instead of letting it compare 15 numbers itself.
   4. A COMPARISON CHECK flags ranges that aren't the real range, "most/least" claims whose value
-     isn't the real extreme, and "higher/lower than" claims whose numbers say the opposite.
+     isn't the real extreme, and "higher/lower than" claims whose numbers say the opposite. It also
+     checks counts and "all sites" claims (group_claims.py).
 A vague claim with no number to test ("relatively distant turbines") still gets through, so an
 engineer still reads the text.
 
@@ -38,6 +39,7 @@ import time
 
 import pandas as pd
 
+import group_claims
 import llm
 import place
 import windrunner_strip_finder as w
@@ -165,24 +167,25 @@ def ranking_facts(df):
         order = ", ".join(str(r) for r in ordered["rank"])
         lines.append(f"- {what}: {low} is rank {first['rank']} ({first[col]:g}), {high} is rank "
                      f"{last['rank']} ({last[col]:g}). From {low} to {high}: ranks {order}.")
+    return "\n".join(lines + check_facts(df))
+
+
+def check_facts(df):
+    """
+    Which sites the ground and soil checks flag, and which pass both, counted by the code: the LLM once
+    listed three ranks and called them six sites. Checks that haven't run are left out.
+    """
+    def group(rows):
+        return f"{len(rows)} of {len(df)}" + (f" (ranks {', '.join(map(str, rows['rank']))})" if len(rows) else "")
+    facts = []
     if "ground_check" in df.columns:
-        rough = ", ".join(str(r) for r in df.loc[df["ground_check"] == "rough", "rank"]) or "none"
-        lines.append(f"- sites the ground check flags as rough: ranks {rough}.")
-    return "\n".join(lines + soil_facts(df))
-
-
-def soil_facts(df):
-    """Which sites the soil check flags, and which pass both checks ([] if soil.py hasn't run)."""
-    if "soil_check" not in df.columns:
-        return []
-
-    def ranks(rows):
-        return ", ".join(str(r) for r in rows["rank"]) or "none"
-    facts = [f"- sites on soil that floods or ponds (wet): ranks {ranks(df[df['soil_check'] == 'wet'])}.",
-             f"- sites with too much unsurveyed soil to say: ranks {ranks(df[df['soil_check'] == 'unsurveyed'])}."]
-    if "ground_check" in df.columns:
+        facts.append(f"- sites the ground check flags as rough: {group(df[df['ground_check'] == 'rough'])}.")
+    if "soil_check" in df.columns:
+        facts += [f"- sites on soil that floods or ponds (wet): {group(df[df['soil_check'] == 'wet'])}.",
+                  f"- sites with too much unsurveyed soil to say: {group(df[df['soil_check'] == 'unsurveyed'])}."]
+    if "ground_check" in df.columns and "soil_check" in df.columns:
         good = df[(df["ground_check"] == "flat") & (df["soil_check"] == "dry")]
-        facts.append(f"- sites that pass BOTH checks (flat and dry): ranks {ranks(good)}.")
+        facts.append(f"- sites that pass BOTH checks (flat and dry): {group(good)}.")
     return facts
 
 
@@ -358,7 +361,8 @@ NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7
 GROUP_SIZE = r"(\d+|" + "|".join(NUMBER_WORDS) + r")"
 # "top five", "top 5", or "the five highest-ranked sites"
 TOP_N_RE = re.compile(rf"\btop {GROUP_SIZE}\b|\b{GROUP_SIZE} (?:highest|top|best)[- ]ranked\b", re.I)
-RANK_SPAN_RE = re.compile(r"\branks? (\d+)\s*(?:-|–|to|through)\s*(\d+)\b", re.I)
+# The end must be a rank: "from rank 14 to 9,961 m" isn't ranks 14 to 9.
+RANK_SPAN_RE = re.compile(r"\branks? (\d+)\s*(?:-|–|to|through)\s*(\d+)\b(?![.,]\d|\s?(?:%|km|m)(?![a-z]))", re.I)
 # "across the five" points back to a group named earlier, which the code can't see, so it's vague too.
 VAGUE_SCOPE_RE = re.compile(r"\b(among|within|all other|other sites|of these|of those|the rest|"
                             r"top-ranked|their|these|those|the (?:" + "|".join(NUMBER_WORDS) + r"))\b", re.I)
@@ -453,7 +457,8 @@ COLUMN_NAME_SHARE_RE = re.compile(r"\b(roughest|steepest)[\s-]+5\s?%", re.I)
 
 def wrong_comparisons(text, df):
     """
-    Every wrong range, extreme and backwards comparison in the report, as (part, why) pairs. Each claim
+    Every wrong range, extreme, backwards comparison, count and "all sites" claim in the report, as
+    (part, why) pairs. Each claim
     is judged within the group named earlier in its sentence or in its own clause: "Among ranks 1-5,
     rank 1 has the highest grade" is judged within ranks 1-5.
     """
@@ -471,6 +476,7 @@ def wrong_comparisons(text, df):
                 bad += wrong_range(clause, group, where) + wrong_extremes(clause, group, where)
             if backwards_comparison(clause):
                 bad.append((clause.strip(), "the numbers say the opposite"))
+        bad += group_claims.wrong_groups(sentence, lambda part: scope(part, df))
     return bad
 
 
@@ -491,7 +497,7 @@ def check_sections(report, df, settings, notes):
         check += f"{len(wrong)} comparison(s) in this report contradict the data:\n\n"
         check += "\n".join(f"- \"{part}\": {why}" for part, why in wrong)
     else:
-        check += "No range or higher/lower comparison in this report contradicts the data."
+        check += "No range, higher/lower comparison, count or \"all sites\" claim in this report contradicts the data."
     return check, len(bad), len(wrong)
 
 

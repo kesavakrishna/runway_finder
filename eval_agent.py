@@ -3,7 +3,7 @@ Eval: how often the "ask the project" agent gets the right answer, on questions 
 
 Each question comes with the facts a correct answer must contain, worked out by the code from the data
 at eval time (so they stay right when the data changes). An answer passes if it contains every one;
-the agent's own number check must also pass. Results go to eval_agent_results.json and the change log.
+the agent's own number and comparison checks must also pass. Results go to eval_agent_results.json and the change log.
 
 LIMIT
   "Contains the fact" is a simple test: an answer that names rank 14 for the wrong reason still passes,
@@ -66,9 +66,11 @@ def run_one(question, facts, needs_tool=None):
     tools = [c["tool"] for c in result["calls"]]
     if needs_tool and needs_tool not in tools:
         missing.append(f"(never called {needs_tool})")
+    flagged = result["unverified_numbers"] or result["wrong_comparisons"]
     return {"question": question, "expected": facts, "answer": result["answer"], "missing": missing,
-            "unverified_numbers": len(result["unverified_numbers"]), "tools": tools,
-            "seconds": round(time.time() - start), "passed": not missing and not result["unverified_numbers"]}
+            "unverified_numbers": len(result["unverified_numbers"]),
+            "wrong_comparisons": len(result["wrong_comparisons"]), "tools": tools,
+            "seconds": round(time.time() - start), "passed": not (missing or flagged)}
 
 
 def main():

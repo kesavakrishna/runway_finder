@@ -47,6 +47,10 @@ class Harness(unittest.TestCase):
         result = ap.ask("How many real runways pass?", chat=chat, tools=FAKE_TOOLS)
         self.assertEqual([n for n, _ in result["unverified_numbers"]], ["27"])
 
+    def test_the_rule_name_part_77_is_not_an_unverified_number(self):
+        chat = scripted('{"tool": "runways", "args": {}}', '{"answer": "None has a Part 77 penetration."}')
+        self.assertEqual(ap.ask("?", chat=chat, tools=FAKE_TOOLS)["unverified_numbers"], [])
+
     def test_an_unknown_tool_gets_an_error_not_a_run(self):
         chat = scripted('{"tool": "delete_everything", "args": {}}', '{"answer": "I could not do that."}')
         result = ap.ask("Clean up", chat=chat, tools=FAKE_TOOLS)

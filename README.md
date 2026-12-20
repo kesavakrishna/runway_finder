@@ -30,6 +30,7 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
+| `soil.py` | What ground each site sits on, from the USDA soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
 | `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports), and 65 held-out ones in Kansas and Nebraska? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
 | `project_data.py` | The data layer: one place to read every source (requirements, model, sites, validation, the agent's trials, the surrogate's runs), each with the file it came from and when that file was last written. |
 | `ask_project.py` | Ask the project a question in plain English. An agent answers by calling tools built on the data layer (or by running the real screen for a what-if), so the code computes every fact. The harness refuses unknown tools, limits the steps, checks every number in the answer against the tool results, and lists the sources it used. |
@@ -88,6 +89,7 @@ Without an API key, the LLM steps are skipped automatically.
 1. `python windrunner_strip_finder.py`
    Downloads data once (cached in `layers_cache.npz`), writes `windrunner_candidates.png`, `windrunner_candidates.csv`, `run_settings.json`.
    Then `python ground_check.py` adds a bare-earth "flat / rough" check of each site to the CSV.
+   Then `python soil.py` adds a "dry / wet" check from the USDA soil survey.
 2. Optional: write `site_notes.txt` with what you saw on satellite imagery, one line per site, e.g. `2: close to I-70`.
 3. `python site_report.py` writes `site_report.md`.
 4. `python agent_tuner.py` writes `agent_summary.md`, `agent_trace.json`, `agent_best_sites.png`, `agent_best_sites.csv`.

@@ -152,6 +152,13 @@ class RankingFacts(unittest.TestCase):
         self.assertIn("lowest is rank 10 (1584)", facts)
         self.assertIn("flags as rough: ranks 3, 6, 10, 13", facts)
 
+    def test_soil_facts_name_the_wet_sites_and_the_ones_that_pass_both_checks(self):
+        self.assertNotIn("floods", sr.ranking_facts(SITES))             # no soil columns, no soil facts
+        soils = ["wet" if r in (4, 9) else "dry" for r in SITES["rank"]]
+        facts = sr.ranking_facts(SITES.assign(soil_check=soils))
+        self.assertIn("floods or ponds (wet): ranks 4, 9.", facts)
+        self.assertIn("(flat and dry): ranks 1, 2, 5, 7, 8, 11, 12, 14, 15.", facts)
+
     def test_each_call_writes_one_section_and_the_report_keeps_their_order(self):
         def chat(messages, temperature=None):
             # Reply with the heading this call was asked for, so the order of the result can be checked.

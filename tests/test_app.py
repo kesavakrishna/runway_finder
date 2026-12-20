@@ -8,10 +8,13 @@ Run from the project folder:
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+CREEK_BED = {"area": "1", "name": "Sandy alluvial land", "drainage": "Well drained", "flooding": "Frequent",
+             "ponding_pct": "0"}
 NEEDED = ["layers_cache.npz", "windrunner_candidates.csv", "validation_runways.csv", "site_report.md"]
 HAS_OUTPUTS = all(os.path.exists(os.path.join(ROOT, f)) for f in NEEDED)
 
@@ -36,6 +39,16 @@ class App(unittest.TestCase):
         failing = [line for line in self.panel() if "FAIL" in line]
         self.assertEqual(len(failing), 1)
         self.assertIn("REQ-005", failing[0])
+
+    def test_the_check_button_fills_in_ground_and_soil(self):
+        button = next(b for b in self.app.button if b.label.startswith("Check the ground and soil"))
+        with mock.patch("ground_check.site_flatness", return_value=None), \
+                mock.patch("soil.site_soils", return_value=[CREEK_BED]):
+            button.click().run()
+        self.assertFalse(self.app.exception)
+        table = next(d.value for d in self.app.dataframe if "soil_check" in d.value)
+        self.assertEqual(set(table["soil_check"]), {"wet"})
+        self.assertEqual(set(table["ground_check"]), {"no data"})
 
 
 if __name__ == "__main__":

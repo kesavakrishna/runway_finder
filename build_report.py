@@ -94,19 +94,19 @@ def gis_headline():
     line = (f"{s['n_sites']} sites; mean slope {s.get('best_mean_slope_pct', '-')} to "
             f"{s.get('worst_mean_slope_pct', '-')}%; {s['skipped_for_blocked_approach']} spots rejected "
             f"for a blocked approach")
-    return line + ground_check_note()
+    return line + check_note("ground_check", "ground check") + check_note("soil_check", "soil check")
 
 
-def ground_check_note():
-    """'; ground check: 11 flat, 4 rough' when ground_check.py has run on the sites, else ''."""
+def check_note(column, name):
+    """'; ground check: 11 flat, 4 rough' when that check has run on the sites, else ''."""
     import pandas as pd
     if not exists("windrunner_candidates.csv"):
         return ""
     df = pd.read_csv(path("windrunner_candidates.csv"))
-    if "ground_check" not in df:
+    if column not in df:
         return ""
-    counts = df["ground_check"].value_counts()
-    return "; ground check: " + ", ".join(f"{n} {verdict}" for verdict, n in counts.items())
+    counts = df[column].value_counts()
+    return f"; {name}: " + ", ".join(f"{n} {verdict}" for verdict, n in counts.items())
 
 
 def validation_headline():
@@ -218,14 +218,17 @@ def gis_section():
                   f"spots were rejected because a turbine blocked the approach.", ""]
     df = pd.read_csv(path("windrunner_candidates.csv"))
     ground = df["ground_check"] if "ground_check" in df else ["not run"] * len(df)
+    soil = df["soil_check"] if "soil_check" in df else ["not run"] * len(df)
     rows = [[r.rank, r.approx_runway, f"{r.true_heading_deg:g}°", r.mean_slope_pct, r.end_to_end_grade_pct,
              f"{r.elevation_m:,}", f"{r.nearest_turbine_m:,}", r.part77_penetrations,
-             "**rough**" if g == "rough" else g, f"{r.lat:.5f}, {r.lon:.5f}"]
-            for r, g in zip(df.itertuples(), ground)]
+             "**rough**" if g == "rough" else g, "**wet**" if wet == "wet" else wet,
+             f"{r.lat:.5f}, {r.lon:.5f}"]
+            for r, g, wet in zip(df.itertuples(), ground, soil)]
     parts += ["**Candidate sites** (ranked by flatness; the ground check re-measures each one with USGS "
-              "bare-earth data, see `ground_check.py`):", "",
+              "bare-earth data, see `ground_check.py`; the soil check asks the USDA soil survey whether it "
+              "floods, see `soil.py`):", "",
               table(["Rank", "Runway", "Heading", "Mean slope %", "End-to-end grade %", "Elevation m",
-                     "Nearest turbine m", "Blocking turbines", "Ground check", "Lat, lon"], rows), ""]
+                     "Nearest turbine m", "Blocking turbines", "Ground check", "Soil check", "Lat, lon"], rows), ""]
     if exists("windrunner_candidates.png"):
         parts += ["![Candidate sites](windrunner_candidates.png)", "",
                   "_Cyan: candidate runways, numbered by flatness. Black dots: turbines. Light orange: anywhere "

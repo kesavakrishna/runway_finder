@@ -61,6 +61,11 @@ ground_p95_slope_pct  slope of the roughest 5% of the strip, re-measured with US
 ground_earthwork_m3   rough earth to cut and fill to grade the strip (bare-earth data); a cost comparison
 ground_check          "flat" if that ground is at least as flat as a typical real runway, "rough" if not
                       (a rough site needs a closer look before anyone relies on it)
+soil_main             the soil under most of the strip (USDA soil survey)
+soil_wet_pct          % of the strip on soil that floods in at least 5% of years, or that ponds
+soil_unsurveyed_pct   % of the strip the soil survey couldn't rate
+soil_check            "wet" if more than 5% of the strip floods or ponds, "unsurveyed" if more than 5% is
+                      unrated, otherwise "dry" (a wet site is a serious concern, however flat it is)
 """
 
 # Giving the model the known limits up front means its "What this screen cannot tell us" section
@@ -69,10 +74,12 @@ LIMITATIONS = """\
 - Elevation is the 30 m Copernicus GLO-30 surface model (includes buildings and trees), smoothed over 90 m;
   too coarse for engineering. The ground_check column re-measures each site with finer bare-earth data.
 - Land cover is ESA WorldCover 2021 at 10 m, resampled to 30 m; narrow roads are often missed.
-- No soil bearing strength, drainage, flood zones, wetlands, land ownership, roads, power lines, or airspace data yet.
+- Soil comes from the USDA survey map, whose lines can be tens of meters off. It doesn't measure strength.
+- No soil bearing strength, official flood zones, wetlands, land ownership, roads, power lines, or airspace
+  data yet.
 - Runway orientation was chosen for flatness, not for prevailing winds.
 - The approach-surface dimensions are approximate, not the exact FAA Part 77 values.
-- No earthwork (cut-and-fill) estimate; sites are screened as-is.
+- The earthwork figure is a rough comparison between sites, not a design or a cost.
 - Aircraft performance at this elevation and temperature is not modeled.
 """
 
@@ -155,7 +162,22 @@ def ranking_facts(df):
     if "ground_check" in df.columns:
         rough = ", ".join(str(r) for r in df.loc[df["ground_check"] == "rough", "rank"]) or "none"
         lines.append(f"- sites the ground check flags as rough: ranks {rough}.")
-    return "\n".join(lines)
+    return "\n".join(lines + soil_facts(df))
+
+
+def soil_facts(df):
+    """Which sites the soil check flags, and which pass both checks ([] if soil.py hasn't run)."""
+    if "soil_check" not in df.columns:
+        return []
+
+    def ranks(rows):
+        return ", ".join(str(r) for r in rows["rank"]) or "none"
+    facts = [f"- sites on soil that floods or ponds (wet): ranks {ranks(df[df['soil_check'] == 'wet'])}.",
+             f"- sites with too much unsurveyed soil to say: ranks {ranks(df[df['soil_check'] == 'unsurveyed'])}."]
+    if "ground_check" in df.columns:
+        good = df[(df["ground_check"] == "flat") & (df["soil_check"] == "dry")]
+        facts.append(f"- sites that pass BOTH checks (flat and dry): ranks {ranks(good)}.")
+    return facts
 
 
 def section_instruction(heading, what):
@@ -174,7 +196,7 @@ def build_messages(df, settings, notes, section=SECTIONS[0], checked_claims=""):
     cols = ["rank", "approx_runway", "true_heading_deg", "mean_slope_pct", "end_to_end_grade_pct",
             "elevation_m", "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct",
             "ground_p95_slope_pct", "ground_earthwork_m3",
-            "ground_check", "lat", "lon"]
+            "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check", "lat", "lon"]
     # lat/lon rounded to 5 decimals (about 1 m): precise enough, with fewer digits to copy wrongly.
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)
     user = (f"Ranked candidate sites (CSV):\n{table}\n"

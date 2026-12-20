@@ -32,7 +32,7 @@ MAX_STEPS = 6                # tool calls per question, so a confused model can'
 TOOL_TEMPERATURE = 0.1       # low: picking tools and quoting results needs care, not creativity
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
                 "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct", "ground_p95_slope_pct",
-                "ground_check",
+                "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check",
                 "lat", "lon"]
 
 
@@ -140,7 +140,8 @@ def tool_what_if(settings):
 TOOLS = {
     "sources": (tool_sources, "every data source, with when it was last updated", "none", []),
     "sites": (tool_sites, "the screen's ranked sites (all, or one rank) with slopes, turbine distance and "
-              "the bare-earth ground check", '{"rank": <optional int>}', ["sites"]),
+              "the bare-earth ground check (flat or rough), and the soil check: 'wet' means more than 5% of the "
+              "strip floods or ponds (soil_wet_pct is how much)", '{"rank": <optional int>}', ["sites"]),
     "requirements": (tool_requirements, "every requirement: its text, model rule, verification and status",
                      "none", ["requirements", "traceability"]),
     "site_requirements": (tool_site_requirements, "every modeled requirement checked against one site",

@@ -52,8 +52,9 @@ from scipy.signal import fftconvolve
 # Every number the analysis uses lives here, so nothing important is hidden deeper in the code.
 
 # Area of interest: around Limon, Colorado (several wind farms). [min_lon, min_lat, max_lon, max_lat]
-# If you change this, delete layers_cache.npz, or the old area's cached data will be reused (see prepare()).
+# If you change this, the maps are downloaded again (see prepare()). The winds are still Limon's (wind.py).
 BBOX = [-103.95, 39.05, -103.35, 39.45]
+#BBOX = [-105.60, 39.90, -105.10, 40.15]   # foothills west of Boulder, the city, a bit of the plains
 # UTM is a map projection whose coordinates are in meters, so distances are simple math
 # (Pythagoras) instead of latitude/longitude trigonometry. Zone 13N covers most of Colorado.
 UTM_CRS = "EPSG:32613"
@@ -100,6 +101,8 @@ MISSING_SLOPE_PCT = 100.0       # squares with no slope data count as 100% steep
 FFT_ROUNDING_SLACK = 0.5        # the FFT gives 60.9999 instead of 61; this slack still counts it as a fit
 BLOCKED_RULE_OUT_M = 90         # after a blocked approach, skip this far around it and try the next spot
 MAX_TRIES = 20_000              # safety limit so the site-picking loop always ends
+
+SAME_AREA_M = 10 * RES_M        # saved maps whose edges are this close to BBOX's count as the same area
 
 STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 API_TIMEOUT_S = 60              # give up on the online turbine API after this many seconds
@@ -627,6 +630,16 @@ DEFAULT_SETTINGS = {
 }
 
 
+def covers_area(xs, ys, bbox=BBOX):
+    """True if a saved grid (its column and row coordinates) covers bbox, and not some other area."""
+    from pyproj import Transformer
+
+    to_utm = Transformer.from_crs("EPSG:4326", UTM_CRS, always_xy=True)
+    wanted = np.array(to_utm.transform_bounds(*bbox))             # left, bottom, right, top in meters
+    saved = np.array([xs.min(), ys.min(), xs.max(), ys.max()])
+    return bool(np.all(np.abs(saved - wanted) <= SAME_AREA_M))
+
+
 def prepare(cache="layers_cache.npz"):
     """
     The SLOW part, done once per script run: load everything the analysis needs.
@@ -637,7 +650,7 @@ def prepare(cache="layers_cache.npz"):
          and needs the internet, but the land doesn't change. So the first run saves the maps to
          layers_cache.npz, and every later run of any script loads that file in about a second.
          Delete the file to force a fresh download.
-         WARNING: the cache doesn't record which area it covers. If you change BBOX, delete it.
+         If the saved maps cover a different area than BBOX, they are downloaded again.
       2. Returning everything in one dict saves time WITHIN a run. A script calls prepare() once,
          then run() as many times as it likes with the data already in memory. agent_tuner.py does
          this for its 7 trials.
@@ -648,9 +661,15 @@ def prepare(cache="layers_cache.npz"):
     import os
     from pyproj import Transformer
 
+    layers = None
     if os.path.exists(cache):
-        z = np.load(cache)
-        dem, landcover, xs, ys = z["dem"], z["landcover"], z["xs"], z["ys"]
+        with np.load(cache) as z:
+            layers = z["dem"], z["landcover"], z["xs"], z["ys"]
+        if not covers_area(layers[2], layers[3]):
+            print(cache, "covers a different area than BBOX; downloading the maps again")
+            layers = None
+    if layers:
+        dem, landcover, xs, ys = layers
         print("Loaded elevation and land cover from", cache)
     else:
         dem, landcover, xs, ys = load_layers()

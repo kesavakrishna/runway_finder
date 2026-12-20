@@ -36,6 +36,7 @@ def questions():
     closest, lowest, flattest_grade = (row_at(df, "nearest_turbine_m"), row_at(df, "elevation_m"),
                                        row_at(df, "end_to_end_grade_pct"))
     rough = [str(r) for r in df.loc[df["ground_check"] == "rough", "rank"]]
+    wet = [str(r) for r in df.loc[df["soil_check"] == "wet", "rank"]]
     val = ask_project.tool_validation()
     return [
         ("How many candidate sites did the screen find?", [str(len(df))]),
@@ -44,6 +45,7 @@ def questions():
         ("Which site sits at the lowest elevation?", [str(lowest["rank"])]),
         ("Which site has the smallest end-to-end grade?", [str(flattest_grade["rank"])]),
         ("Which sites did the bare-earth ground check flag as rough?", rough),
+        ("Which sites sit on ground that floods or ponds?", wet),
         ("Which requirement sets the minimum distance between a site and a turbine?", ["REQ-005"]),
         ("How many of the real runways did the screen accept after the flatness fix, terrain only?",
          [str(val["after"]["runways_accepted_terrain_only"])]),

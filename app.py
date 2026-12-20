@@ -25,6 +25,7 @@ import digital_thread as dt
 import feedback_loop as fl
 import ground_check as gc
 import project_data as pdata
+import soil
 import windrunner_strip_finder as w
 
 # The sliders: setting -> (label, lowest, highest, step). A float step makes a decimal slider.
@@ -39,6 +40,7 @@ SLIDERS = {
 }
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
                 "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct"]
+CHECK_COLUMNS = ["ground_check", "earthwork_m3", "soil_check", "soil_wet_pct", "soil_main"]
 STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
 
 
@@ -74,20 +76,22 @@ def requirements_panel(settings, sites):
         st.markdown(f"**{rid}** :{color}[{status}]: {detail}")
 
 
-def ground_columns(sites):
-    """The bare-earth ground check and earthwork estimate for sites checked in this session ('' if not)."""
-    checked = st.session_state.setdefault("ground", {})
-    if st.button("Ground-check these sites with bare-earth data (downloads, cached)"):
+def check_columns(sites):
+    """The ground check and soil check of the sites checked in this session (blank if not checked yet)."""
+    checked = st.session_state.setdefault("checks", {})
+    keys = [(s["x"], s["y"], s["angle_deg"], s["strip_length_m"]) for s in sites]
+    if st.button("Check the ground and soil under these sites (downloads, cached)"):
         to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
         try:
-            for s in sites:
-                key = (s["x"], s["y"], s["strip_length_m"])
+            for key, s in zip(keys, sites):
                 m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
-                checked[key] = (gc.verdict(m), m["earthwork_m3"] if m else "")
+                checked[key] = {"ground_check": gc.verdict(m),
+                                "earthwork_m3": m["earthwork_m3"] if m else None}
+            for key, found in zip(keys, soil.check_sites(sites)):
+                checked[key].update(found)
         except Exception as e:  # no internet, or the data service is down: say so, keep the app running
-            st.warning(f"Ground check failed ({type(e).__name__}); try again when online.")
-    found = [checked.get((s["x"], s["y"], s["strip_length_m"]), ("", "")) for s in sites]
-    return [f[0] for f in found], [f[1] for f in found]
+            st.warning(f"A check failed ({type(e).__name__}); try again when online.")
+    return pd.DataFrame([checked.get(key, {}) for key in keys], columns=CHECK_COLUMNS)
 
 
 def screen_tab():
@@ -103,8 +107,7 @@ def screen_tab():
         st.metric("Sites found", stats["n_sites"])
         requirements_panel(stats["settings"], sites)
     if sites:
-        table = pd.DataFrame(sites)[SITE_COLUMNS]
-        table["ground_check"], table["earthwork_m3"] = ground_columns(sites)
+        table = pd.DataFrame(sites)[SITE_COLUMNS].join(check_columns(sites))
         st.dataframe(table, hide_index=True)
         aerial_photo(sites)
 

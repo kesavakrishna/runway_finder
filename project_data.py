@@ -30,8 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Every source: (file, what it is, the command that makes it).
 SOURCES = {
-    "sites": ("windrunner_candidates.csv", "the screen's ranked sites, with the bare-earth ground check",
-              "python windrunner_strip_finder.py && python ground_check.py"),
+    "sites": ("windrunner_candidates.csv", "the screen's ranked sites, with the ground and soil checks",
+              "python windrunner_strip_finder.py && python ground_check.py && python soil.py"),
     "run_settings": ("run_settings.json", "the settings and summary numbers of that screen run",
                      "python windrunner_strip_finder.py"),
     "requirements": ("requirements.json", "the requirement texts (stands in for a tool such as Jama)",

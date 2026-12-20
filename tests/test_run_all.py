@@ -20,17 +20,17 @@ def names(steps):
 class Plan(unittest.TestCase):
     def test_everything_in_readme_order(self):
         steps, skipped = run_all.plan(use_llm=True)
-        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Site report (LLM)",
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Site report (LLM)",
                                         "Agent tuner (LLM)", "Digital thread", "Surrogate model (ML)",
                                         "Validation", "Combined report"])
         self.assertEqual(skipped, [])
 
     def test_no_llm_skips_llm_steps_and_runs_the_thread_rules_only(self):
         steps, skipped = run_all.plan(use_llm=False)
-        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Digital thread",
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Digital thread",
                                         "Surrogate model (ML)", "Validation", "Combined report"])
         self.assertEqual([n for n, _ in skipped], ["Site report (LLM)", "Agent tuner (LLM)"])
-        thread = steps[2]
+        thread = steps[names(steps).index("Digital thread")]
         self.assertEqual(thread["args"], ["digital_thread.py", "--no-llm"])
         self.assertIsNone(thread["limit"])                 # rules-only takes seconds: no limit needed
 

@@ -20,15 +20,15 @@ def names(steps):
 class Plan(unittest.TestCase):
     def test_everything_in_readme_order(self):
         steps, skipped = run_all.plan(use_llm=True)
-        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Site report (LLM)",
-                                        "Agent tuner (LLM)", "Digital thread", "Surrogate model (ML)",
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Road check",
+                                        "Site report (LLM)", "Agent tuner (LLM)", "Digital thread", "Surrogate model (ML)",
                                         "Validation", "Combined report"])
         self.assertEqual(skipped, [])
 
     def test_no_llm_skips_llm_steps_and_runs_the_thread_rules_only(self):
         steps, skipped = run_all.plan(use_llm=False)
-        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Digital thread",
-                                        "Surrogate model (ML)", "Validation", "Combined report"])
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Road check",
+                                        "Digital thread", "Surrogate model (ML)", "Validation", "Combined report"])
         self.assertEqual([n for n, _ in skipped], ["Site report (LLM)", "Agent tuner (LLM)"])
         thread = steps[names(steps).index("Digital thread")]
         self.assertEqual(thread["args"], ["digital_thread.py", "--no-llm"])
@@ -36,8 +36,8 @@ class Plan(unittest.TestCase):
 
     def test_another_place_runs_only_the_steps_that_work_anywhere(self):
         steps, skipped = run_all.plan(use_llm=True, run_tests=True, elsewhere=True)
-        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Site report (LLM)",
-                                        "Digital thread", "Validation"])
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Road check",
+                                        "Site report (LLM)", "Digital thread", "Validation"])
         self.assertEqual(len(skipped), 3)
 
     def test_llm_steps_have_time_limits(self):

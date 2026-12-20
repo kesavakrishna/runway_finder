@@ -69,6 +69,9 @@ soil_wet_pct          % of the strip on soil that floods or ponds in at least 5%
 soil_unsurveyed_pct   % of the strip the soil survey couldn't rate
 soil_check            "wet" if more than 5% of the strip floods or ponds, "unsurveyed" if more than 5% is
                       unrated, otherwise "dry" (a wet site is a serious concern, however flat it is)
+roads_crossing        kinds of mapped road crossing the strip, in OpenStreetMap's words (track, primary, ...)
+road_check            "road crosses" if a road on OpenStreetMap crosses the strip, else "no mapped road"
+                      (farm tracks are often unmapped, so that doesn't promise there's no road)
 """
 
 # Giving the model the known limits up front means its "What this screen cannot tell us" section
@@ -79,7 +82,9 @@ LIMITATIONS = """\
 - Land cover is ESA WorldCover 2021 at 10 m, resampled to 30 m; narrow roads are often missed.
 - The search avoided soil that floods, and soil_check looked again with newer data. Both use USDA's soil
   survey, whose lines can be tens of meters off. It doesn't measure strength.
-- No soil bearing strength, official flood zones, wetlands, land ownership, roads, power lines, or airspace
+- Roads come from OpenStreetMap (road_check), which misses many farm tracks. Fences, gullies and buildings
+  aren't checked at all: the aerial photo is the only way to see them.
+- No soil bearing strength, official flood zones, wetlands, land ownership, power lines, or airspace
   data yet.
 - Runway orientation was chosen for flatness, not for prevailing winds.
 - The approach-surface dimensions are approximate, not the exact FAA Part 77 values.
@@ -172,7 +177,7 @@ def ranking_facts(df):
 
 def check_facts(df):
     """
-    Which sites the ground and soil checks flag, and which pass both, counted by the code: the LLM once
+    Which sites the ground, soil and road checks flag, and which pass both, counted by the code: the LLM once
     listed three ranks and called them six sites. Checks that haven't run are left out.
     """
     def group(rows):
@@ -186,6 +191,8 @@ def check_facts(df):
     if "ground_check" in df.columns and "soil_check" in df.columns:
         good = df[(df["ground_check"] == "flat") & (df["soil_check"] == "dry")]
         facts.append(f"- sites that pass BOTH checks (flat and dry): {group(good)}.")
+    if "road_check" in df.columns:
+        facts.append(f"- sites with a mapped road across the strip: {group(df[df['road_check'] == 'road crosses'])}.")
     return facts
 
 
@@ -205,7 +212,8 @@ def build_messages(df, settings, notes, section=SECTIONS[0], checked_claims=""):
     cols = ["rank", "approx_runway", "true_heading_deg", "mean_slope_pct", "end_to_end_grade_pct",
             "elevation_m", "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct",
             "ground_p95_slope_pct", "ground_earthwork_m3",
-            "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check", "lat", "lon"]
+            "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check",
+            "roads_crossing", "road_check", "lat", "lon"]
     # lat/lon rounded to 5 decimals (about 1 m): precise enough, with fewer digits to copy wrongly.
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)
     user = (f"Ranked candidate sites (CSV):\n{table}\n"

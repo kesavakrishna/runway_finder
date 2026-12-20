@@ -4,6 +4,7 @@ Run the whole project with one command, in the README's order:
   1. GIS screen          windrunner_strip_finder.py   ~10 s
   2. Ground check        ground_check.py              ~1 min the first time (downloads), ~1 s after
   2b. Soil check         soil.py                      ~30 s the first time (downloads), ~5 s after
+  2c. Road check         roads.py                     ~1 min the first time (downloads), ~2 s after
   3. Site report (LLM)   site_report.py               ~2-3 min
   4. Agent tuner (LLM)   agent_tuner.py               ~5-10 min
   5. Digital thread      digital_thread.py            ~10 s without the LLM, ~3-4 min with it
@@ -52,6 +53,8 @@ STEPS = [
      "outputs": "ground_check column in windrunner_candidates.csv"},
     {"name": "Soil check", "args": ["soil.py"], "llm": False, "limit": 10,
      "outputs": "soil_check column in windrunner_candidates.csv"},
+    {"name": "Road check", "args": ["roads.py"], "llm": False, "limit": 10,
+     "outputs": "road_check column in windrunner_candidates.csv"},
     {"name": "Site report (LLM)", "args": ["site_report.py"], "llm": True, "limit": 10,
      "outputs": "site_report.md"},
     {"name": "Agent tuner (LLM)", "args": ["agent_tuner.py"], "llm": True, "limit": 20,

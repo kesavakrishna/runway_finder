@@ -94,7 +94,8 @@ def gis_headline():
     line = (f"{s['n_sites']} sites; mean slope {s.get('best_mean_slope_pct', '-')} to "
             f"{s.get('worst_mean_slope_pct', '-')}%; {s['skipped_for_blocked_approach']} spots rejected "
             f"for a blocked approach")
-    return line + check_note("ground_check", "ground check") + check_note("soil_check", "soil check")
+    return (line + check_note("ground_check", "ground check") + check_note("soil_check", "soil check")
+            + check_note("road_check", "road check"))
 
 
 def check_note(column, name):

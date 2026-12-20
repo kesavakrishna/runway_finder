@@ -42,14 +42,14 @@ def site_photo(x, y, angle_deg, length_m):
     return path
 
 
-def download(x, y, length_m):
+def download(x, y, length_m, margin_m=MARGIN_M, level=OVERVIEW_LEVEL):
     """The newest NAIP photo around (x, y): (RGB array, extent in the photo's CRS, that CRS, year)."""
     import planetary_computer
     import pystac_client
     import rioxarray
     from pyproj import Transformer
     from rioxarray.merge import merge_arrays
-    half = length_m / 2 + MARGIN_M
+    half = length_m / 2 + margin_m
     to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     lons, lats = to_lonlat.transform([x - half, x + half], [y - half, y + half])
     bbox = [min(lons), min(lats), max(lons), max(lats)]
@@ -58,7 +58,7 @@ def download(x, y, length_m):
     if not items:
         raise FileNotFoundError("no NAIP aerial photo covers this site")
     newest = max(i.datetime.year for i in items)
-    files = [rioxarray.open_rasterio(i.assets["image"].href, overview_level=OVERVIEW_LEVEL)
+    files = [rioxarray.open_rasterio(i.assets["image"].href, overview_level=level)
              for i in items if i.datetime.year == newest]
     try:
         parts = [f.rio.clip_box(*bbox, crs="EPSG:4326") for f in files]   # a site can span two photo tiles

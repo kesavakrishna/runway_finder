@@ -33,6 +33,8 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
 | `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods (REQ-012). |
 | `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
+| `roads.py` | A third look at every site: does a road mapped on OpenStreetMap cross the strip? Satellite land cover misses most gravel roads. |
+| `photo_check.py` | Experimental, not part of the pipeline: an image model reads close-up aerial photos of each strip for roads, fences, gullies and buildings. Its score is below. |
 | `place.py` | Where the screen looks: Limon by default, or any town or coordinates in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
 | `scan_state.py` | Runs the screen over every wind farm in a state and ranks all the sites in one list. |
 | `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports), and 65 held-out ones in Kansas and Nebraska? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
@@ -110,6 +112,7 @@ sites turn up again in the same spots, but the best of them ranks only 88th in t
    Downloads data once (cached in `layers_cache.npz`), writes `windrunner_candidates.png`, `windrunner_candidates.csv`, `run_settings.json`.
    Then `python ground_check.py` adds a bare-earth "flat / rough" check of each site to the CSV.
    Then `python soil.py` adds a "dry / wet" check from the USDA soil survey.
+   Then `python roads.py` adds a "road crosses" check from OpenStreetMap.
    **Another place:** `python run_all.py --place "Sweetwater, TX"` (or `"32.47,-100.41"`) screens a Limon-sized area around
    any place in the lower 48 states, with the nearest airport's winds, and saves to `places/`. The site report, digital thread,
    Ask agent and app work there too; the agent tuner and surrogate model run for Limon only. The app's sidebar picks the place.
@@ -219,6 +222,32 @@ site. If the soil map can't be downloaded, REQ-012 shows NO DATA instead of a pa
 
 The second check still matters. The search's map can't say how often ground ponds, and one Sweetwater site turned
 out to be 27% on clay that does. Neither source measures how much weight the ground can carry.
+
+## Roads and aerial photos
+
+The screen's land cover is satellite data at 30 m, so a 6 m gravel road across a strip usually vanishes. Claude
+(the AI that helped write this project) labelled close-up aerial photos of all 15 Limon sites by eye (45
+photos, 3 per strip, in `photo_labels.json`), and those labels scored two ways of finding what's on the ground:
+
+| | Roads found | False alarms | Gullies found | Buildings found |
+|---|---|---|---|---|
+| OpenStreetMap (`roads.py`) | 8 of 12 | 1 of 24 | not mapped | not checked |
+| Image model, Qwen2.5-VL 7B on a laptop (`photo_check.py`) | 6 of 12 | 0 | 0 of 5 | 1 of 2 |
+
+`roads.py` is now part of the pipeline: 7 of the 15 Limon sites have a mapped road across them, among them a
+highway across site 11. It misses unmapped farm tracks, so "no mapped road" isn't "no road".
+
+The image model is right when it says yes, but it misses too much to trust a "nothing seen": it called site
+7, crossed by a creek and a road junction, clean. So it stays out of the pipeline. To try another model:
+
+```
+ollama pull qwen2.5vl:7b
+PHOTO_MODEL_LOCAL=qwen2.5vl:7b python photo_check.py --score     # free, runs on this computer
+python photo_check.py --score                                     # NVIDIA's 120B model, with the API key
+```
+
+Each model's answers are cached and scored separately. The labels were made before any model answered, but
+a person should check them before anyone relies on the score.
 
 ## Wind and earthwork
 

@@ -23,7 +23,7 @@ WHAT IT DOES (the PART numbers match the section headers below)
   3. Model vs. text: does each rule's number match the requirement text? Does the land-cover list
      match what the GIS code uses?
   4. Model -> settings: build the GIS screen's settings FROM the model (strip length, slope, turbine
-     distances), and record which requirement set each one. Change a number in the model, rerun,
+     distances, flood-prone soil), and record which requirement set each one. Change a number in the model, rerun,
      and the screen follows.
   5. Verification: check every modeled requirement against every site the screen found.
      check_run() does the same for any other run, e.g. the agent's pick in agent_tuner.py, which
@@ -231,6 +231,7 @@ ATTRIBUTE_MAP = {
     "strip.lengthM": {"setting": "strip_length_m", "field": "strip_length_m"},
     "strip.maxPointGradePct": {"setting": "max_slope_pct", "field": None},
     "strip.roughAreaPct": {"setting": "allow_rough_pct", "field": None},
+    "strip.floodSoilPct": {"setting": "allow_wet_pct", "field": "flood_soil_pct"},
     "strip.windCoveragePct": {"field": "wind_coverage_pct"},
     "strip.endToEndGradePct": {"field": "end_to_end_grade_pct"},
     "approach.turbinePenetrations": {"field": "part77_penetrations"},
@@ -282,8 +283,8 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
     question: how many sites would pass under the TEXT's number instead?
 
     Worth knowing for an honest discussion: most of these checks confirm the thread's plumbing
-    rather than give independent evidence. The screen already filters by length, turbine distance and
-    blocked approaches, so REQ-001, 005, 006 and 004 pass by construction. Their checks prove the
+    rather than give independent evidence. The screen already filters by length, turbine distance,
+    blocked approaches and flood-prone soil, so REQ-001, 005, 006, 004 and 012 pass by construction. Their checks prove the
     model's numbers really reached the screen. REQ-003 (end-to-end grade) is the one independent
     check: the screen never filters on it, it's measured afterwards.
     """

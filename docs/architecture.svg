@@ -67,7 +67,7 @@
   <rect class="box se" x="280" y="330" width="230" height="114"/>
   <text x="294" y="354"><tspan class="name">Digital thread</tspan></text>
   <text class="note" x="294" y="378">model sets the screen's settings</text>
-  <text class="note" x="294" y="398">results verify 9 requirements</text>
+  <text class="note" x="294" y="398">results verify 10 requirements</text>
   <text class="note" x="294" y="418">break one with a slider: it fails</text>
 
   <!-- column C: checks against the real world -->

@@ -38,6 +38,7 @@ package WindRunnerGroundOps {
         attribute roughAreaPct : ScalarValues::Real;      // % of the strip's area steeper than maxPointGradePct
         attribute windCoveragePct : ScalarValues::Real;   // % of hours with crosswind within the limit
         attribute endToEndGradePct : ScalarValues::Real;
+        attribute floodSoilPct : ScalarValues::Real;      // % of the strip's area on soil that floods
     }
 
     // The invisible landing ramp off each runway end (see approach_penetrations() in the GIS code).
@@ -98,6 +99,15 @@ package WindRunnerGroundOps {
         require constraint { strip.roughAreaPct <= 5 }
     }
 
+    // Added when soil joined the search (soil_map.py): the flattest ground near a wind farm is often a
+    // river bottom. "Occasionally" is USDA's word for a 5-50% chance of a flood in any year. Soil the survey
+    // couldn't rate counts as dry here, and ponding isn't covered; soil.py looks for both afterwards.
+    requirement def <'REQ-012'> FloodSoilLimit {
+        doc /* No more than 5% of the airstrip's area shall lie on soil that the USDA soil survey rates as flooding occasionally or more often. */
+        subject strip : Airstrip;
+        require constraint { strip.floodSoilPct <= 5 }
+    }
+
     // DEMO, PLANTED MISTAKE: the rule below allows 1.2, but REQ-003's text in requirements.json
     // says 1.0%. Notice the doc only says "End-to-end grade limit." with no number. When a model
     // paraphrases a requirement instead of quoting it, nobody reading the model sees the numbers
@@ -140,7 +150,7 @@ package WindRunnerGroundOps {
 
     // REQ-008 and REQ-009 are not modeled yet.
     // DEMO, PLANTED GAP: digital_thread.py reports both as "not in model": they are too vague to turn
-    // into a rule yet. (REQ-010 was in the same state until wind.py brought real wind data.)
+    // into a rule yet. REQ-012 covers flooding, but not the rest of REQ-008's "adequate drainage". (REQ-010 was in the same state until wind.py brought real wind data.)
 
     // ------------------------------------------------------------------ usages and traceability
     // The actual site being screened, built from the Site blueprint above.
@@ -156,6 +166,7 @@ package WindRunnerGroundOps {
     requirement suitableLandCover : SuitableLandCover;
     requirement roughAreaAllowance : RoughAreaAllowance;
     requirement windCoverage : WindCoverage;
+    requirement floodSoilLimit : FloodSoilLimit;
 
     // Traceability: each line below names the part RESPONSIBLE for meeting a requirement. The strip
     // meets the length and grade rules, the approach meets the clear-approach rule, and the site as a
@@ -170,4 +181,5 @@ package WindRunnerGroundOps {
     satisfy suitableLandCover by candidateSite;
     satisfy roughAreaAllowance by candidateSite.strip;
     satisfy windCoverage by candidateSite.strip;
+    satisfy floodSoilLimit by candidateSite.strip;
 }

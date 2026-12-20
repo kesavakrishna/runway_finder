@@ -36,10 +36,10 @@ with open(os.path.join(ROOT, dt.MODEL_FILE)) as f:
 REQ = {r["id"]: r for r in REQS}
 
 
-def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830, wind_pct=98.0):
+def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830, wind_pct=98.0, flood_pct=0.0):
     """A hand-made site with just the fields verification looks at. Defaults are a 'good' site."""
     return {"strip_length_m": length, "end_to_end_grade_pct": grade, "part77_penetrations": penetrations,
-            "nearest_turbine_m": turbine_m, "wind_coverage_pct": wind_pct}
+            "nearest_turbine_m": turbine_m, "wind_coverage_pct": wind_pct, "flood_soil_pct": flood_pct}
 
 
 def fake_chat(tests):
@@ -54,8 +54,8 @@ class ParseModel(unittest.TestCase):
         """Runs before EACH test in this class, so every test starts from a freshly parsed model."""
         self.model = dt.parse_model(MODEL_TEXT)
 
-    def test_reads_the_nine_modeled_requirements(self):
-        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-010", "REQ-011"])
+    def test_reads_the_ten_modeled_requirements(self):
+        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-010", "REQ-011", "REQ-012"])
 
     def test_reads_constraints(self):
         self.assertEqual(self.model["REQ-001"]["constraint"], {"attr": "strip.lengthM", "op": ">=", "value": 1830.0})
@@ -89,10 +89,10 @@ class ModelDrivesSettings(unittest.TestCase):
 
     def test_settings_come_from_the_model(self):
         settings, provenance = dt.derive_settings(dt.parse_model(MODEL_TEXT))
-        self.assertEqual(settings, {"strip_length_m": 1830.0, "max_slope_pct": 1.5, "allow_rough_pct": 5.0,
+        self.assertEqual(settings, {"strip_length_m": 1830.0, "max_slope_pct": 1.5, "allow_rough_pct": 5.0, "allow_wet_pct": 5.0,
                                     "min_turbine_clearance_m": 1000.0, "max_dist_to_turbine_m": 10000.0})
         self.assertEqual(provenance, {"strip_length_m": "REQ-001", "max_slope_pct": "REQ-002",
-                                      "allow_rough_pct": "REQ-011",
+                                      "allow_rough_pct": "REQ-011", "allow_wet_pct": "REQ-012",
                                       "min_turbine_clearance_m": "REQ-005", "max_dist_to_turbine_m": "REQ-006"})
 
     def test_changing_the_model_changes_the_setting_and_is_flagged(self):
@@ -145,6 +145,14 @@ class Verification(unittest.TestCase):
     def test_a_site_badly_aligned_with_the_wind_fails_req_010(self):
         v = dt.verify(self.model, [site(), site(wind_pct=93.0)], self.provenance)
         self.assertEqual(v["REQ-010"], ("FAIL", "1/2 sites meet strip.windCoveragePct >= 95"))
+
+    def test_flood_prone_soil_is_measured_not_assumed(self):
+        v = dt.verify(self.model, [site(), site(flood_pct=40.0)], self.provenance)
+        self.assertEqual(v["REQ-012"], ("FAIL", "1/2 sites meet strip.floodSoilPct <= 5"))
+        no_soil_map = site()
+        del no_soil_map["flood_soil_pct"]
+        v = dt.verify(self.model, [no_soil_map], self.provenance)
+        self.assertEqual(v["REQ-012"][0], "NO DATA")
 
 
 class CheckAnyRun(unittest.TestCase):

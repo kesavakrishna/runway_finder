@@ -42,6 +42,9 @@
      "source": "Aircraft operations", "type": "performance"},
     {"id": "REQ-011", "name": "Rough area allowance",
      "text": "No more than 5% of the airstrip's area shall have a local grade above 1.5%.",
-     "source": "Validation against real runways (validate.py): a strict every-point rule rejected most real strips", "type": "performance"}
+     "source": "Validation against real runways (validate.py): a strict every-point rule rejected most real strips", "type": "performance"},
+    {"id": "REQ-012", "name": "Flood-prone soil",
+     "text": "No more than 5% of the airstrip's area shall lie on soil that the USDA soil survey rates as flooding occasionally or more often.",
+     "source": "Site preparation: flat ground is often a river bottom, and a site that floods can't be relied on", "type": "performance"}
   ]
 }

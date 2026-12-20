@@ -25,12 +25,12 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check, top distinct sites. |
 | `site_report.py` | The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
 | `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep every setting within what the requirements allow (read from the system model), every trial is logged, and the digital thread checks the final pick against every requirement. |
-| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 11 siting requirements, a few written badly on purpose. |
-| `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and three requirements aren't modeled yet. |
+| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 12 siting requirements, a few written badly on purpose. |
+| `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and two requirements aren't modeled yet. |
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
-| `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods. |
+| `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods (REQ-012). |
 | `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
 | `place.py` | Where the screen looks: Limon by default, or any town or coordinates in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
 | `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports), and 65 held-out ones in Kansas and Nebraska? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
@@ -197,6 +197,9 @@ checks every pick again (`soil.py`):
 | Sweetwater, Texas | not compared | 14 of 15 |
 | Western Iowa (41.60, -94.90) | 0 of 7 | no sites: all the flat ground is river bottom |
 
+The 5% limit is now a requirement (REQ-012): the system model sets it, and the digital thread measures it on every
+site. If the soil map can't be downloaded, REQ-012 shows NO DATA instead of a pass.
+
 The second check still matters. The search's map can't say how often ground ponds, and one Sweetwater site turned
 out to be 27% on clay that does. Neither source measures how much weight the ground can carry.
 
@@ -255,7 +258,7 @@ requirements.json ──► quality checks (vague words, no "shall", compound, n
         ▼
 windrunner_ground_ops.sysml ──► model-vs-text check (does each threshold match the requirement?)
         │
-        ▼  constraints become settings: length, slope, turbine distances
+        ▼  constraints become settings: length, slope, turbine distances, flood-prone soil
 windrunner_strip_finder.py ──► candidate sites
         │
         ▼

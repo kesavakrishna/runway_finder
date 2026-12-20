@@ -44,7 +44,7 @@ SLIDERS = {
     "allow_wet_pct": ("Flood-prone soil allowed under a strip (%, 100 = ignore soil)", 0, 100, 5),
 }
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
-                "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct"]
+                "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct", "flood_soil_pct"]
 CHECK_COLUMNS = ["ground_check", "earthwork_m3", "soil_check", "soil_wet_pct", "soil_main"]
 STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
 

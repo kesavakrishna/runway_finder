@@ -18,7 +18,7 @@ import soil_map  # noqa: E402
 import windrunner_strip_finder as w  # noqa: E402
 
 SIZE = 101                  # squares on each side of the pretend map
-STRIP_M = 900               # 30 squares long and 3 wide: 90 squares, so 5% is 4 of them
+STRIP_M = 900               # its stamp covers 31 x 3 = 93 squares, so 5% is 4 of them
 
 
 def fits_with(wet, allow_wet_pct=5):
@@ -38,10 +38,20 @@ class WetGround(unittest.TestCase):
 
     def test_a_soil_line_drawn_slightly_off_is_tolerated(self):
         wet = np.zeros((SIZE, SIZE), dtype=bool)
-        wet[50, 50:54] = True                                        # 4 of the strip's 90 squares
+        wet[50, 50:54] = True                                        # 4 of the strip's 93 squares
         self.assertTrue(fits_with(wet)[50, 50])
-        wet[50, 54:56] = True                                        # 6 is over 5%
+        wet[50, 54] = True                                           # 5 is 5.4%, over the limit
         self.assertFalse(fits_with(wet)[50, 50])
+
+    def test_each_site_says_how_much_of_it_floods(self):
+        xs, ys = np.arange(SIZE) * 30.0, np.arange(SIZE)[::-1] * 30.0
+        wet = np.zeros((SIZE, SIZE), dtype=bool)
+        wet[:, 50:] = True                                           # the east half of the map
+        east_west = {"x": xs[50], "y": ys[40], "angle_deg": 0, "strip_length_m": STRIP_M}
+        dry = {**east_west, "x": xs[20]}
+        w.add_flood_soil([east_west, dry], wet, xs, ys)
+        self.assertEqual(east_west["flood_soil_pct"], 51.6)          # 16 of its 31 columns
+        self.assertEqual(dry["flood_soil_pct"], 0)
 
 
 class WetSoils(unittest.TestCase):

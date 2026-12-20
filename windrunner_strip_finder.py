@@ -68,7 +68,8 @@ MAX_SLOPE_PCT = 1.5             # how steep ONE 30 m square may be (1.5% = 0.45 
 # plains; with both, it accepts 22 of them. 3 squares = 90 m, the strip's width; 5% is about 7 of
 # the ~150 squares under a 1,830 m strip. Set them to 1 and 0 to get the old strict rule back.
 SMOOTH_SQUARES = 3              # average heights over an N x N block before measuring slope (1 = off)
-ALLOW_WET_PCT = 5.0             # % of squares under a runway allowed on soil that floods (100 = ignore soil)
+ALLOW_WET_PCT = 5.0             # % of squares under a runway allowed on soil that floods (REQ-012;
+                                # 100 = ignore soil).
 ALLOW_ROUGH_PCT = 5.0           # % of squares under a runway allowed over the slope limit (REQ-011).
                                 # Land cover is never relaxed: no runway may cross water or buildings.
 ANGLES_DEG = range(0, 180, 15)  # runway directions to try: 0, 15, 30, ... 165 (12 angles). 180+ would
@@ -298,7 +299,8 @@ def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M,
             fits &= hard_counts >= fp.sum() - FFT_ROUNDING_SLACK           # and none breaks the hard rule
         if wet is not None and allow_wet_share < 1:
             wet_counts = fftconvolve(wet.astype("float32"), k, mode="same")
-            fits &= wet_counts <= fp.sum() * allow_wet_share + FFT_ROUNDING_SLACK
+            most_wet = np.floor(fp.sum() * allow_wet_share)   # whole squares, or the slack lets one extra in
+            fits &= wet_counts <= most_wet + FFT_ROUNDING_SLACK
         mean_slope = fftconvolve(s, k, mode="same") / fp.sum()  # average slope under the stamp
         better = fits & (mean_slope < best_slope)             # fits AND flatter than any angle so far
         best_angle[better] = ang
@@ -722,6 +724,21 @@ def add_wind_coverage(sites, winds):
         site["wind_coverage_pct"] = round(wind.coverage_pct(site["true_heading_deg"], *winds), 1)
 
 
+def add_flood_soil(sites, wet, xs, ys):
+    """
+    How much of each strip is on soil that floods (REQ-012). Without a soil map the column is left out, so
+    the requirement shows NO DATA instead of a pass nobody checked.
+    """
+    if wet is None:
+        return
+    for site in sites:
+        stamp = strip_footprint(site["strip_length_m"] / RES_M, round(STRIP_WIDTH_M / RES_M), site["angle_deg"])
+        half = stamp.shape[0] // 2
+        row, col = np.argmin(np.abs(ys - site["y"])), np.argmin(np.abs(xs - site["x"]))
+        under = wet[row - half:row + half + 1, col - half:col + half + 1][stamp]
+        site["flood_soil_pct"] = round(float(under.mean()) * 100, 1)
+
+
 def strip_grids(dem, landcover, s, angles=ANGLES_DEG, slope=None, wet=None):
     """
     Steps 2 and 3 with settings s: the yes/no map, then where a runway fits.
@@ -757,6 +774,7 @@ def run(prep, settings=None):
                                   max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"],
                                   length_m=s["strip_length_m"])
     add_wind_coverage(sites, prep.get("winds"))
+    add_flood_soil(sites, prep.get("wet"), prep["xs"], prep["ys"])
     stats = {
         "settings": s,
         "suitable_area_pct": round(float(suitable.mean() * 100), 2),   # share of squares that passed step 2

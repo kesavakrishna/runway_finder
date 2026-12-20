@@ -31,7 +31,7 @@ class App(unittest.TestCase):
 
     def test_the_app_loads_with_every_requirement_checked(self):
         self.assertFalse(self.app.exception)
-        self.assertEqual(len(self.panel()), 9)                       # the 9 modeled requirements
+        self.assertEqual(len(self.panel()), 10)                      # the 10 modeled requirements
         self.assertTrue(all("FAIL" not in line for line in self.panel()))   # the defaults break nothing
 
     def test_dragging_clearance_below_1000_m_fails_req_005(self):
@@ -39,6 +39,12 @@ class App(unittest.TestCase):
         failing = [line for line in self.panel() if "FAIL" in line]
         self.assertEqual(len(failing), 1)
         self.assertIn("REQ-005", failing[0])
+
+    def test_ignoring_soil_fails_req_012(self):
+        self.app.slider(key="allow_wet_pct").set_value(100).run()
+        failing = [line for line in self.panel() if "FAIL" in line]
+        self.assertEqual(len(failing), 1)
+        self.assertIn("REQ-012", failing[0])
 
     def test_a_place_without_turbines_or_results_says_so_and_limon_comes_back(self):
         import place
@@ -50,7 +56,7 @@ class App(unittest.TestCase):
         self.assertIn("no wind turbines around Nowhere, Alabama", self.app.warning[0].value)
         self.assertTrue(any('run_all.py --place "33.0,-87.0"' in i.value for i in self.app.info))
         self.app.selectbox(key="place").set_value(place.LIMON).run()
-        self.assertEqual(len(self.panel()), 9)
+        self.assertEqual(len(self.panel()), 10)
 
     def test_the_check_button_fills_in_ground_and_soil(self):
         button = next(b for b in self.app.button if b.label.startswith("Check the ground and soil"))

@@ -4,7 +4,8 @@ Wind coverage: how much of the time a runway pointing a given way would have an 
 
 THE IDEA
   An aircraft can land with only so much wind blowing across the runway. For each hour of five years
-  of real observations from Limon's airport weather station (LIC, inside the study area), the crosswind
+  of real observations from the area's airport weather station (for Limon that's LIC, inside the study
+  area; for any other place, the nearest one with enough reports), the crosswind
   on a runway is the wind speed times sin(the angle between the wind and the runway). Coverage is the
   share of hours when that's within the limit. FAA siting guidance asks for 95%, which is REQ-010.
 
@@ -18,34 +19,82 @@ DATA
   free ASOS archive, downloaded once and cached.
 """
 
+import functools
 import io
 import os
 
 import numpy as np
 
-STATION = "LIC"                 # Limon Municipal Airport's weather station
+import place
+
+LIMON_STATION = {"id": "LIC", "name": "LIMON", "km_away": 0}     # Limon Municipal Airport
 YEARS = (2021, 2025)            # five full years, so one odd year doesn't decide it
 CROSSWIND_LIMIT_KT = 20         # see ASSUMPTION above
-CACHE = os.path.join("validation_cache", f"wind_{STATION}_{YEARS[0]}_{YEARS[1]}.csv")
+MIN_REPORTS = 30_000            # about 70% of the hours in five years; a station with fewer is skipped
+STATIONS_TO_TRY = 5
+EARTH_RADIUS_KM = 6371
+CACHE_DIR = place.path("validation_cache")
 ARCHIVE_URL = ("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station={station}"
                "&data=drct&data=sknt&year1={y1}&month1=1&day1=1&year2={y2}&month2=1&day2=1"
                "&tz=Etc/UTC&format=onlycomma&latlon=no&missing=M&trace=T&direct=no&report_type=3")
+STATIONS_URL = "https://mesonet.agron.iastate.edu/sites/networks.php?network=_ALL_&format=csv&nohtml=on"
+
+
+def cached_text(name, url):
+    """The text behind a web address, downloaded once and kept in the cache folder."""
+    path = os.path.join(CACHE_DIR, name)
+    if not os.path.exists(path):
+        import requests
+        r = requests.get(url, timeout=120)
+        r.raise_for_status()
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(r.text)
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def nearest_stations(stations, lat, lon, how_many=STATIONS_TO_TRY):
+    """
+    The airport stations closest to a place that were open for all of YEARS, nearest first:
+    [{"id", "name", "km_away"}, ...]. `stations` is the archive's list of every station it has.
+    """
+    airports = stations["iem_network"].str.fullmatch(r"[A-Z]{2}_ASOS", na=False)     # e.g. CO_ASOS
+    open_throughout = (stations["begints"] < f"{YEARS[0]}-01-02") & stations["endts"].isna()
+    s = stations[airports & open_throughout]
+    north = np.radians(s["lat"] - lat)
+    east = np.radians(s["lon"] - lon) * np.cos(np.radians(lat))
+    s = s.assign(km=np.hypot(north, east) * EARTH_RADIUS_KM).nsmallest(how_many, "km")
+    return [{"id": r.stid, "name": r.station_name, "km_away": round(r.km)} for r in s.itertuples()]
+
+
+@functools.lru_cache(maxsize=1)
+def station():
+    """The weather station that stands for this place: the nearest one with enough reports."""
+    if place.CENTER is None:
+        return LIMON_STATION
+    import pandas as pd
+    stations = pd.read_csv(io.StringIO(cached_text("stations.csv", STATIONS_URL)), dtype={"stid": str})
+    for candidate in nearest_stations(stations, *place.CENTER):
+        reports = len(station_winds(candidate["id"])[1])
+        if reports >= MIN_REPORTS:
+            print(f"Winds from {candidate['name']} ({candidate['id']}), {candidate['km_away']} km away")
+            return candidate
+        print(f"Skipping the {candidate['name']} weather station: only {reports:,} reports")
+    raise LookupError("no nearby airport has enough wind reports")
+
+
+def station_winds(station_id):
+    """One station's hourly (direction, speed) as two arrays; direction is NaN for calm or variable winds."""
+    import pandas as pd
+    url = ARCHIVE_URL.format(station=station_id, y1=YEARS[0], y2=YEARS[1] + 1)
+    text = cached_text(f"wind_{station_id}_{YEARS[0]}_{YEARS[1]}.csv", url)
+    df = pd.read_csv(io.StringIO(text), na_values="M").dropna(subset=["sknt"])
+    return df["drct"].to_numpy(float), df["sknt"].to_numpy(float)
 
 
 def load_winds():
-    """Hourly (direction, speed) as two arrays; direction is NaN for calm or variable winds."""
-    import pandas as pd
-    if not os.path.exists(CACHE):
-        import requests
-        url = ARCHIVE_URL.format(station=STATION, y1=YEARS[0], y2=YEARS[1] + 1)
-        r = requests.get(url, timeout=120)
-        r.raise_for_status()
-        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-        with open(CACHE, "w", encoding="utf-8") as f:
-            f.write(r.text)
-    with open(CACHE, encoding="utf-8") as f:
-        df = pd.read_csv(io.StringIO(f.read()), na_values="M").dropna(subset=["sknt"])
-    return df["drct"].to_numpy(float), df["sknt"].to_numpy(float)
+    return station_winds(station()["id"])
 
 
 def coverage_pct(heading_deg, direction, speed, limit_kt=CROSSWIND_LIMIT_KT):

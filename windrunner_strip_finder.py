@@ -45,19 +45,19 @@ import glob
 import numpy as np
 from scipy import ndimage
 
+import place
 import wind
 from scipy.signal import fftconvolve
 
 # ============================================================================= SETTINGS
 # Every number the analysis uses lives here, so nothing important is hidden deeper in the code.
 
-# Area of interest: around Limon, Colorado (several wind farms). [min_lon, min_lat, max_lon, max_lat]
-# If you change this, the maps are downloaded again (see prepare()). The winds are still Limon's (wind.py).
-BBOX = [-103.95, 39.05, -103.35, 39.45]
-#BBOX = [-105.60, 39.90, -105.10, 40.15]   # foothills west of Boulder, the city, a bit of the plains
+# Area of interest: around Limon, Colorado (several wind farms), or the place you ask for (see place.py):
+#   python run_all.py --place "41.60,-94.90"
+BBOX = place.BBOX               # [min_lon, min_lat, max_lon, max_lat]
 # UTM is a map projection whose coordinates are in meters, so distances are simple math
 # (Pythagoras) instead of latitude/longitude trigonometry. Zone 13N covers most of Colorado.
-UTM_CRS = "EPSG:32613"
+UTM_CRS = place.UTM_CRS
 RES_M = 30                      # size of one grid square in meters (matches the 30 m elevation data)
 
 STRIP_LENGTH_M = 1830           # ~6,000 ft, WindRunner's stated runway length
@@ -640,7 +640,7 @@ def covers_area(xs, ys, bbox=BBOX):
     return bool(np.all(np.abs(saved - wanted) <= SAME_AREA_M))
 
 
-def prepare(cache="layers_cache.npz"):
+def prepare(cache=place.path("layers_cache.npz")):
     """
     The SLOW part, done once per script run: load everything the analysis needs.
 
@@ -688,7 +688,7 @@ def prepare(cache="layers_cache.npz"):
 
 
 def load_winds():
-    """Five years of hourly winds at Limon (see wind.py), or None if they can't be downloaded."""
+    """Five years of hourly winds at the area's airport (see wind.py), or None if they can't be downloaded."""
     try:
         return wind.load_winds()
     except Exception as e:  # keep going without winds: REQ-010 then shows NO DATA instead of a result
@@ -754,15 +754,29 @@ def run(prep, settings=None):
     return sites, stats, fits
 
 
-def main(settings=None, png="windrunner_candidates.png", csv="windrunner_candidates.csv"):
+def has_turbines_on_map(prep):
+    """False if the area has no turbine: there's no wind farm to serve, so the distance rule means nothing."""
+    turbines = prep["turbines"]
+    return turbines is not None and turbine_distance_grid(turbines, prep["xs"], prep["ys"],
+                                                          prep["dem"].shape) is not None
+
+
+def main(settings=None, png=place.path("windrunner_candidates.png"),
+         csv=place.path("windrunner_candidates.csv")):
     """Run the whole screen once with default settings and save the map, table and run_settings.json."""
     import json
     prep = prepare()
+    if place.CENTER and not has_turbines_on_map(prep):
+        raise SystemExit("There are no wind turbines in this area, so there is no wind farm to serve.")
     sites, stats, fits = run(prep, settings)
+    if place.CENTER:
+        stats["wind_station"] = wind.station()
     print(json.dumps(stats, indent=2))
+    if not sites:
+        raise SystemExit("No site in this area passes every rule.")
     save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"], png=png, csv=csv)
     # site_report.py reads this file so its report knows which settings produced the table
-    with open("run_settings.json", "w") as f:
+    with open(place.path("run_settings.json"), "w") as f:
         json.dump(stats, f, indent=2)
     return sites, stats
 

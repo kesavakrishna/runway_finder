@@ -22,6 +22,7 @@ Run:
   python run_all.py --skip-ml       # skip the surrogate model (its first run is the slowest step)
   python run_all.py --tests         # also run the test suite at the end
   python run_all.py --dry-run       # show what would run, without running anything
+  python run_all.py --place "41.60,-94.90"     # screen another US place (steps 1-2b only, for now)
 If no API key is found, the LLM steps are skipped automatically, as with --no-llm.
 """
 
@@ -30,6 +31,8 @@ import os
 import subprocess
 import sys
 import time
+
+import place
 
 # The project folder; every script reads its inputs here.
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +66,8 @@ STEPS = [
     {"name": "Combined report", "args": ["build_report.py"], "llm": False, "limit": None,
      "outputs": "project_report.md"},
 ]
+# The steps that work for any place. The others still describe or depend on the Limon area.
+ANY_PLACE_STEPS = ("GIS screen", "Ground check", "Soil check")
 TESTS = {"name": "Tests", "args": ["-m", "unittest", "discover", "tests"], "llm": False, "limit": None,
          "outputs": ""}
 
@@ -73,15 +78,18 @@ def llm_available():
     return bool(os.environ.get("NVIDIA_API_KEY"))
 
 
-def plan(use_llm, skip_ml=False, run_tests=False):
+def plan(use_llm, skip_ml=False, run_tests=False, elsewhere=False):
     """
     Decide which steps to run. Returns (steps to run, [(skipped step name, reason)]).
     With the LLM off, the LLM-only steps are skipped and the digital thread gets --no-llm
     (it then runs in seconds, so it no longer needs a time limit).
+    elsewhere = True means a place other than Limon.
     """
     steps, skipped = [], []
     for step in STEPS:
-        if step["llm"] is True and not use_llm:
+        if elsewhere and step["name"] not in ANY_PLACE_STEPS:
+            skipped.append((step["name"], "works for Limon only, for now"))
+        elif step["llm"] is True and not use_llm:
             skipped.append((step["name"], "LLM off"))
         elif step["name"].startswith("Surrogate") and skip_ml:
             skipped.append((step["name"], "--skip-ml"))
@@ -89,7 +97,7 @@ def plan(use_llm, skip_ml=False, run_tests=False):
             steps.append({**step, "args": step["args"] + ["--no-llm"], "limit": None})
         else:
             steps.append(step)
-    if run_tests:
+    if run_tests and not elsewhere:      # the tests check Limon's results
         steps.append(TESTS)
     return steps, skipped
 
@@ -131,10 +139,15 @@ def fmt_time(seconds):
 
 def main():
     args = parse_args()
-    use_llm = not args.no_llm and llm_available()
-    if not args.no_llm and not use_llm:
+    if args.place:
+        lat, lon = args.place
+        os.environ[place.PLACE_ENV] = f"{lat},{lon}"      # every step reads it when it starts (place.py)
+        print(f"Results go to {place.folder_name(lat, lon)}\n")
+    llm_wanted = not args.no_llm and not args.place       # no LLM step works elsewhere yet
+    use_llm = llm_wanted and llm_available()
+    if llm_wanted and not use_llm:
         print("No NVIDIA_API_KEY found (in .env or the terminal), so the LLM steps will be skipped.\n")
-    steps, skipped = plan(use_llm, args.skip_ml, args.tests)
+    steps, skipped = plan(use_llm, args.skip_ml, args.tests, elsewhere=bool(args.place))
     print_plan(steps, skipped)
     if args.dry_run:
         return
@@ -149,7 +162,17 @@ def parse_args():
     ap.add_argument("--skip-ml", action="store_true", help="skip the surrogate model")
     ap.add_argument("--tests", action="store_true", help="run the test suite at the end")
     ap.add_argument("--dry-run", action="store_true", help="show the plan without running anything")
+    ap.add_argument("--place", type=place_argument, metavar="LAT,LON",
+                    help='screen another place in the lower 48 states, e.g. --place "41.60,-94.90"')
     return ap.parse_args()
+
+
+def place_argument(text):
+    """place.parse(), with its message shown by argparse instead of a generic 'invalid value'."""
+    try:
+        return place.parse(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
 
 
 def print_plan(steps, skipped):

@@ -62,7 +62,7 @@ ground_earthwork_m3   rough earth to cut and fill to grade the strip (bare-earth
 ground_check          "flat" if that ground is at least as flat as a typical real runway, "rough" if not
                       (a rough site needs a closer look before anyone relies on it)
 soil_main             the soil under most of the strip (USDA soil survey)
-soil_wet_pct          % of the strip on soil that floods in at least 5% of years, or that ponds
+soil_wet_pct          % of the strip on soil that floods or ponds in at least 5% of years
 soil_unsurveyed_pct   % of the strip the soil survey couldn't rate
 soil_check            "wet" if more than 5% of the strip floods or ponds, "unsurveyed" if more than 5% is
                       unrated, otherwise "dry" (a wet site is a serious concern, however flat it is)

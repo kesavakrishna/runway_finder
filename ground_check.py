@@ -24,10 +24,12 @@ import os
 
 import numpy as np
 
+import place
 import windrunner_strip_finder as w
 
-CACHE_DIR = "validation_cache"   # shared with validate.py, so a site measured by one is reused by the other
-CANDIDATES = "windrunner_candidates.csv"
+# Shared with validate.py, so a site measured by one is reused by the other.
+CACHE_DIR = place.path("validation_cache")
+CANDIDATES = place.path("windrunner_candidates.csv")
 THREEDEP = "3dep-seamless"       # USGS bare-earth elevation on the Planetary Computer
 THREEDEP_GSD = 10                # use its 10 m version (it also has a 30 m one)
 NO_DATA_BELOW_M = -1000          # 3DEP marks missing heights with a huge negative number

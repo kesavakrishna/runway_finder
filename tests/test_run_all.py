@@ -34,6 +34,11 @@ class Plan(unittest.TestCase):
         self.assertEqual(thread["args"], ["digital_thread.py", "--no-llm"])
         self.assertIsNone(thread["limit"])                 # rules-only takes seconds: no limit needed
 
+    def test_another_place_runs_only_the_steps_that_work_anywhere(self):
+        steps, skipped = run_all.plan(use_llm=True, run_tests=True, elsewhere=True)
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check"])
+        self.assertEqual(len(skipped), 6)
+
     def test_llm_steps_have_time_limits(self):
         steps, _ = run_all.plan(use_llm=True)
         limits = {s["name"]: s["limit"] for s in steps}

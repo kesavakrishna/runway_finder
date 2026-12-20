@@ -20,7 +20,7 @@ def a_soil(area, name="Weld silt loam", drainage="Well drained", flooding="None"
 
 
 CREEK_BED = {"name": "Sandy alluvial land", "drainage": "Well drained", "flooding": "Frequent"}
-PLAYA = {"name": "Playas", "drainage": None, "flooding": None, "ponding_pct": "100"}
+PLAYA = {"name": "Playas", "drainage": None, "flooding": None, "ponding_pct": None}
 NO_ACCESS = {"name": "Area not surveyed", "drainage": None, "flooding": None, "ponding_pct": None}
 
 
@@ -36,6 +36,8 @@ class SoilVerdict(unittest.TestCase):
     def test_a_sliver_or_a_rare_flood_is_not_flagged(self):
         self.assertEqual(self.check(a_soil(98), a_soil(2, **CREEK_BED)), ("dry", 2, 0))
         self.assertEqual(self.check(a_soil(100, flooding="Rare")), ("dry", 0, 0))
+        self.assertEqual(self.check(a_soil(100, ponding_pct="9")), ("dry", 0, 0))      # only 9% of it ponds
+        self.assertEqual(self.check(a_soil(100, ponding_pct="90")), ("wet", 100, 0))
 
     def test_land_nobody_surveyed_is_never_called_dry(self):
         self.assertEqual(self.check(a_soil(90), a_soil(10, **NO_ACCESS)), ("unsurveyed", 0, 10))

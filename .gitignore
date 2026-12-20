@@ -14,6 +14,9 @@ uswtdbCSV.zip
 # Download cache (recreated by windrunner_strip_finder.py)
 layers_cache.npz
 
+# Maps and results of places other than Limon (run_all.py --place)
+/places/
+
 # Generated outputs (recreated by running the scripts). The leading "/" means "only in the
 # top folder", so the fixed sample copies in examples/ are still committed.
 /windrunner_candidates.csv

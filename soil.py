@@ -12,7 +12,7 @@ WHAT IT DOES
   of the strip each one covers (the center point alone can land on a soil that covers 2% of it). It adds
   four columns to the CSV:
     soil_main            the soil under most of the strip
-    soil_wet_pct         % of the strip on soil that floods or ponds
+    soil_wet_pct         % of the strip on soil that floods or ponds in at least 5% of years
     soil_unsurveyed_pct  % of the strip the survey couldn't rate
     soil_check           "dry", "wet", "unsurveyed" or "no data"
   Like the ground check, it flags sites and never deletes them.
@@ -40,9 +40,10 @@ QUERIES_AT_ONCE = 4              # each takes ~5 s; a few at a time is polite to
 SOIL_COLUMNS = ["soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check"]
 
 # USDA's classes: "Occasional" is a 5-50% chance of a flood in any year, "Frequent" is more than 50%.
-# "Rare" (under 5%) isn't counted as wet.
+# "Rare" (under 5%) isn't counted as wet. Ponding is counted the same way.
 FLOODS = {"Occasional", "Frequent", "Very frequent"}
-PONDS_PCT = 50                   # a soil counts as ponding if at least this % of it does
+PONDS_PCT = 50                   # a soil counts as ponding if at least this % of it ponds that often
+LAKE_BEDS = {"Playas", "Water"}  # always wet: some counties leave these unrated
 FLAG_PCT = 5                     # flag a strip with more than this % wet (or unsurveyed). A judgment call:
                                  # below it, the overlap may only be a soil line drawn slightly off.
 
@@ -50,7 +51,9 @@ FLAG_PCT = 5                     # flag a strip with more than this % wet (or un
 # because only each soil's share of the total is used.
 QUERY = """
 SELECT s.area, mu.muname AS name, ma.drclassdcd AS drainage, ma.flodfreqdcd AS flooding,
-       ma.pondfreqprs AS ponding_pct
+       (SELECT SUM(c.comppct_r) FROM component c WHERE c.mukey = s.mukey AND EXISTS
+         (SELECT 1 FROM comonth m WHERE m.cokey = c.cokey
+          AND m.pondfreqcl IN ('Occasional', 'Frequent', 'Very frequent'))) AS ponding_pct
 FROM (SELECT p.mukey, SUM(p.mupolygongeo.STIntersection(strip.shape).STArea()) AS area
       FROM mupolygon p, (SELECT geometry::STGeomFromText('{strip}', 4326) AS shape) strip
       WHERE p.mupolygongeo.STIntersects(strip.shape) = 1
@@ -92,8 +95,14 @@ def site_soils(x, y, angle_deg, length_m, to_lonlat):
 
 
 # ============================================================================= MEASURING AND JUDGING
+def short_name(soil):
+    """"Weld silt loam, 0 to 3 percent slopes" -> "Weld silt loam"."""
+    return " ".join(soil["name"].split(",")[0].split())        # some names have double spaces
+
+
 def is_wet(soil):
-    return soil["flooding"] in FLOODS or float(soil["ponding_pct"] or 0) >= PONDS_PCT
+    ponds = float(soil["ponding_pct"] or 0) >= PONDS_PCT
+    return soil["flooding"] in FLOODS or ponds or short_name(soil) in LAKE_BEDS
 
 
 def is_unsurveyed(soil):
@@ -110,8 +119,7 @@ def summarize(soils):
     def share_pct(test):
         return round(100 * sum(float(s["area"]) for s in soils if test(s)) / total)
     wet, unsurveyed = share_pct(is_wet), share_pct(is_unsurveyed)
-    main_soil = soils[0]["name"].split(",")[0]      # "Weld silt loam, 0 to 3 percent slopes": drop the slope
-    return {"soil_main": main_soil, "soil_wet_pct": wet, "soil_unsurveyed_pct": unsurveyed,
+    return {"soil_main": short_name(soils[0]), "soil_wet_pct": wet, "soil_unsurveyed_pct": unsurveyed,
             "soil_check": verdict(wet, unsurveyed)}
 
 

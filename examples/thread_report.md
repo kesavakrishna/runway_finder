@@ -1,10 +1,10 @@
-# WindRunner airstrip siting: digital thread report
+# WindRunner airstrip siting near Limon, Colorado: digital thread report
 
 _Illustrative requirements and model written for this demo; not Radia data._
 
 ## Summary
 
-11 requirements: 8 OK, 3 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
+12 requirements: 9 OK, 3 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
 
 ## 1. Requirements quality
 
@@ -21,11 +21,12 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-009 | vague term(s) that can't be measured: suitable; no number or measurable criterion, so it can't be verified |
 | REQ-010 | none |
 | REQ-011 | none |
+| REQ-012 | none |
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall be located within [TBD: maximum distance] of existing roads and shall provide drainage capacity to prevent water accumulation exceeding [TBD: depth] under [TBD: design storm intensity]. _(Merges the original compound requirement into one measurable statement. Replaced 'should' with 'shall', and quantified 'reasonably close' and 'adequate' using [TBD] placeholders for distance, water depth, and storm intensity.)_
-- **REQ-009**: The airstrip surface shall support WindRunner aircraft loading with a minimum bearing capacity of [TBD: kPa]. _(Replaced vague 'suitable' with measurable 'minimum bearing capacity in kPa'. [TBD] placeholder for the specific capacity value, to be decided based on WindRunner specifications.)_
+- **REQ-008**: The airstrip shall have a drainage capacity of at least [TBD: what must be decided] and be located within [TBD: what must be decided] of existing roads. _(Rewritten to use 'shall' and replace vague terms ('adequate', 'reasonably close') with measurable TBD placeholders. The original 'and' is kept within a single requirement statement to preserve both aspects while maintaining singularity and verifiability.)_
+- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum pavement strength of [TBD: what must be decided] and a load-bearing capacity of [TBD: what must be decided]. _(Rewritten to replace vague term 'suitable' with specific, quantifiable engineering criteria. 'Shall' states the obligation, and TBD placeholders indicate values to be decided rather than invented.)_
 
 ## 2. Model validation (model vs. requirement text vs. code)
 
@@ -38,6 +39,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | strip_length_m | 1830 | REQ-001 |
 | max_slope_pct | 1.5 | REQ-002 |
 | allow_rough_pct | 5 | REQ-011 |
+| allow_wet_pct | 5 | REQ-012 |
 | min_turbine_clearance_m | 1000 | REQ-005 |
 | max_dist_to_turbine_m | 10000 | REQ-006 |
 
@@ -54,10 +56,11 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-007 | PASS (by design) | enforced by the screen's land-cover filter; every reported site satisfies it |
 | REQ-010 | PASS | 15/15 sites meet strip.windCoveragePct >= 95 |
 | REQ-011 | PASS (by design) | enforced by screen setting derived from REQ-011; every reported site satisfies it |
+| REQ-012 | PASS | 15/15 sites meet strip.floodSoilPct <= 5 |
 
 ## 5. Test cases
 
-20 accepted test case(s), saved in test_cases.json.
+22 accepted test case(s), saved in test_cases.json.
 
 ## 6. Traceability matrix
 
@@ -74,6 +77,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-009 | Surface | - | - | - | NOT VERIFIED | 1 | **NEEDS REWRITE; GAP: not in model** |
 | REQ-010 | Wind alignment | WindCoverage | candidateSite.strip | - | PASS | 2 | **OK** |
 | REQ-011 | Rough area allowance | RoughAreaAllowance | candidateSite.strip | allow_rough_pct | PASS (by design) | 2 | **OK** |
+| REQ-012 | Flood-prone soil | FloodSoilLimit | candidateSite.strip | allow_wet_pct | PASS | 2 | **OK** |
 
 ## 7. What needs attention
 

@@ -123,6 +123,15 @@ class MadeUpSentences(unittest.TestCase):
         self.assertEqual(sr.unverified_numbers("From closest to farthest: ranks 14,10,9,15,1.", allowed), [])
         self.assertEqual(sr.unverified_numbers("Its 95th-percentile slope is 1.01%.", allowed), [])
 
+    def test_a_rounded_number_that_says_so_passes_only_beside_a_real_value(self):
+        def flagged(text):
+            return [n for n, _ in sr.unverified_numbers(text, {9588.0, 1006.0})]
+        self.assertEqual(flagged("up to over 9,500 meters"), [])           # real, and true of 9,588
+        self.assertEqual(flagged("nearly 9,600 m, or about 1,000 m"), [])
+        self.assertEqual(flagged("9,500 m"), ["9500"])                     # doesn't say it's rounded
+        self.assertEqual(flagged("over 9,600 m"), ["9600"])                # 9,588 isn't over it
+        self.assertEqual(flagged("over 5,000 m, about 9,587.5 m"), ["5000", "9587.5"])
+
     def test_the_5_in_a_column_name_is_not_a_value(self):
         # From real claims-first reports, both true: "5%" names the column, it isn't compared.
         self.assertEqual(self.check("Rank 9's roughest 5% of the ground (bare-earth) (0.98%) is lower than "

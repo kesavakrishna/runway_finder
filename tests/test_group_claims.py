@@ -1,5 +1,5 @@
 """
-Tests for group_claims.py: counts and "all sites" claims, checked against a small site table. The sentences
+Tests for group_claims.py: counts, "all sites" claims and one site's verdict, checked against a small site table. The sentences
 marked "real" were written by the LLM. Run from the project folder:
     python -m unittest discover tests -v
 """
@@ -65,6 +65,24 @@ class GroupClaims(unittest.TestCase):
             # real: "rank 14 to 9,961 m" used to be read as the group "ranks 14 to 9", which is empty
             "Three sites (ranks 4, 8, 14) are flagged rough by ground check, and turbine proximity varies "
             "from 1,006 m at rank 14 to 9,961 m at rank 7.")
+
+    def test_a_wrong_verdict_for_one_site_is_caught(self):
+        real = ("Rank 7 has a steep mean slope (0.533%) and a rough ground flag, though its soil is dry and ground is "
+                "flat in the p95 measure, but the rough ground flag and higher slope hold it back.")
+        self.assertEqual(self.flags(real), ["ground_check is flat for rank 7"])
+        for text in ("Rank 11 is close to a turbine, but the wet soil is a serious concern.",
+                     "Rank 4 has a flat ground check.", "The ground check flags rank 1 as “rough”.",
+                     "Site 6's soil check is dry.", "Rank 8: ground_check flat, 0.574%."):
+            with self.subTest(text):
+                self.assertEqual(len(self.flags(text)), 1)
+
+    def test_one_sites_verdict_passes_when_true_or_unclear(self):
+        self.assert_all_pass(
+            "Rank 4 is flagged rough and its soil is dry.", "Rank 1 is not flagged as rough.",
+            "Rank 1 has no wet soil.", "With 2% of it on wet soil, rank 1 is still usable.",
+            "Rank 7 is less hilly than rank 8, which has a rough ground check.",          # two sites
+            "Rank 1 is smoother than the other sites flagged rough.",
+            "Rank 12 has the roughest 5% of ground at 1.5%.", "Rank 4 looks nearly flat on the map.")
 
     def test_a_check_that_has_not_run_is_not_judged(self):
         self.assertEqual(self.flags("All sites are dry.", SITES.drop(columns="soil_check")), [])

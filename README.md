@@ -24,7 +24,7 @@ the real world; an LLM layer reads every result through one data layer; decision
 |---|---|
 | `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check, top distinct sites. |
 | `site_report.py` | The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
-| `group_claims.py` | Checks what the LLM says about groups of sites: a count that doesn't match ("six sites", then three ranks) and a claim about every site that isn't true ("all sites passed the dry check"). Used by the site report, the Ask agent, the feedback loop and the evals. |
+| `group_claims.py` | Checks what the LLM says about the sites: a count that doesn't match ("six sites", then three ranks), a claim about every site that isn't true ("all sites passed the dry check"), and the wrong verdict for one site ("rank 7 is rough" when it's flat). Used by the site report, the Ask agent, the feedback loop and the evals. |
 | `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep every setting within what the requirements allow (read from the system model), every trial is logged, and the digital thread checks the final pick against every requirement. |
 | `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 12 siting requirements, a few written badly on purpose. |
 | `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and two requirements aren't modeled yet. |
@@ -116,15 +116,14 @@ Ask and review (both use the LLM):
 
 ## Example outputs
 
-Fixed copies from one run with default settings, in `examples/`. LLM output varies from run to run.
-They were made before soil joined the search, so their sites differ from the tables below.
+Fixed copies from one run with default settings (December 2026), in `examples/`. LLM output varies from run to run.
 
 - [`project_report.md`](examples/project_report.md): **start here.** Everything below in one file, with an
   at-a-glance table, all three maps and charts, and the caveats.
 - [`site_report.md`](examples/site_report.md): the LLM-written site report, with its two checks at the bottom.
   An earlier report passed the number check but made three wrong comparisons (it called 1,696 m "lower" than
   1,649 m, for one). Now the code works out every ranking and hands it to the LLM, and a comparison check
-  flags wrong ranges, wrong "most/least" claims and backwards "higher/lower" claims; those old reports are
+  flags wrong ranges, "most/least", "higher/lower", counts and flat/rough/dry/wet claims; those old reports are
   kept as test cases in `tests/fixtures/`. The report is written one section at a time, so a section that
   needs a lot of thinking can't sink the whole report. Vague claims with no number to test still get through
   (an earlier report called rank 1's turbine at 2,970 m "relatively distant", when it was the closest of the

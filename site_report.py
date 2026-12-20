@@ -16,7 +16,7 @@ in it passed. So two more steps cover comparisons:
      order) and hands them to the model as facts, instead of letting it compare 15 numbers itself.
   4. A COMPARISON CHECK flags ranges that aren't the real range, "most/least" claims whose value
      isn't the real extreme, and "higher/lower than" claims whose numbers say the opposite. It also
-     checks counts and "all sites" claims (group_claims.py).
+     checks counts, "all sites" claims and each site's flat/rough and dry/wet verdict (group_claims.py).
 A vague claim with no number to test ("relatively distant turbines") still gets through, so an
 engineer still reads the text.
 
@@ -251,6 +251,24 @@ def lessons_section(path=LESSONS_FILE):
 NUM_RE = re.compile(r"(?<![\w.])-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 
 
+# "over 9,500 m" for 9,588 m is fair: a round number that says it's rounded may be this far off.
+HEDGE_RE = re.compile(r"\b(over|above|more than|under|below|less than|nearly|almost|about|around|roughly|"
+                      r"approximately)\s+$", re.I)
+OVER_WORDS, UNDER_WORDS = ("over", "above", "more than"), ("under", "below", "less than", "nearly", "almost")
+ROUNDED_WITHIN = 0.02
+
+
+def is_fair_rounding(raw, before, allowed):
+    """True for a round number like "over 9,500" that sits just beside a real value, on the side it says."""
+    hedge = HEDGE_RE.search(before)
+    if not hedge or not raw.endswith("0") or "." in raw:
+        return False
+    word, n = hedge.group(1).lower(), float(raw)
+    low = n if word in OVER_WORDS else n * (1 - ROUNDED_WITHIN)
+    high = n if word in UNDER_WORDS else n * (1 + ROUNDED_WITHIN)
+    return any(low <= value <= high for value in allowed)
+
+
 def allowed_numbers(df, settings, notes=""):
     """
     The set of every number the report is allowed to use:
@@ -307,6 +325,7 @@ def unverified_numbers(text, allowed):
     How close counts as a match depends on how the report wrote the number:
       "0.5"   (1 decimal)   matches anything from 0.45 to 0.55, so a rounded 0.501 passes
       "2,970" (no decimals) matches 2969.5 to 2970.5
+      "over 9,500" (round, and says so) matches a value up to 2% above it
     """
     text = plain(text)
     bad = []
@@ -320,7 +339,8 @@ def unverified_numbers(text, allowed):
         decimals = len(raw.split(".")[1]) if "." in raw else 0
         tol = 0.5 * 10 ** (-decimals) + 1e-9      # "0.5" matches 0.501; "2,970" matches 2970
         # max(tol, ...) adds a tiny relative margin for computer rounding on very large numbers.
-        if not any(abs(n - a) <= max(tol, 1e-6 * abs(a)) for a in allowed):
+        exact = any(abs(n - a) <= max(tol, 1e-6 * abs(a)) for a in allowed)
+        if not exact and not is_fair_rounding(raw, text[:m.start()], allowed):
             start = max(0, m.start() - 40)       # keep 40 characters on each side as context
             bad.append((raw, text[start:m.end() + 40].replace("\n", " ")))
     return bad
@@ -476,7 +496,7 @@ def wrong_comparisons(text, df):
                 bad += wrong_range(clause, group, where) + wrong_extremes(clause, group, where)
             if backwards_comparison(clause):
                 bad.append((clause.strip(), "the numbers say the opposite"))
-        bad += group_claims.wrong_groups(sentence, lambda part: scope(part, df))
+        bad += group_claims.wrong_claims(sentence, df, lambda part: scope(part, df))
     return bad
 
 
@@ -497,7 +517,8 @@ def check_sections(report, df, settings, notes):
         check += f"{len(wrong)} comparison(s) in this report contradict the data:\n\n"
         check += "\n".join(f"- \"{part}\": {why}" for part, why in wrong)
     else:
-        check += "No range, higher/lower comparison, count or \"all sites\" claim in this report contradicts the data."
+        check += ("No range, higher/lower comparison, count, \"all sites\" claim or flat/rough/dry/wet "
+                  "verdict in this report contradicts the data.")
     return check, len(bad), len(wrong)
 
 

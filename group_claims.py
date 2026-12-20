@@ -1,14 +1,15 @@
 """
-Checks what a report says about GROUPS of sites, with the sites table. Two real mistakes led to this, and
-neither was caught, because every number in them exists in the data:
+Checks what a report says about the ground and soil checks' verdicts, with the sites table. Three real
+mistakes led to this, and none was caught, because every number in them exists in the data:
   a count that doesn't match    "Six sites (ranks 4, 8, 14) are flagged as rough"     that's three ranks
   a claim about every site      "All sites passed the dry soil check"                 two were unsurveyed
+  the wrong verdict for a site  "Rank 7 has ... a rough ground flag"                  its ground is flat
 
-site_report.wrong_comparisons() calls wrong_groups(), so the site report, the Ask agent, the feedback loop
+site_report.wrong_comparisons() calls wrong_claims(), so the site report, the Ask agent, the feedback loop
 and the evals all get this check.
 
 It only judges wording it fully understands and skips the rest: "nearly all", "all other sites", "all sites
-except...", "at least two". A false alarm costs a reader's trust in every other flag.
+except...", "at least two", or a sentence that names two sites. A false alarm costs a reader's trust in every other flag.
 """
 
 import re
@@ -47,6 +48,20 @@ NOT_A_COUNT_RE = re.compile(r"\b(?:of|among|across|in|within|for|the|top|rank|ra
 HEDGED_RE = re.compile(r"\b(?:not|nearly|almost|if|whether|that)\s+$", re.I)
 EXCEPT_RE = re.compile(r"\b(?:except|excluding|apart from|aside from|other than|besides|"
                        r"but (?:for )?(?:ranks?|sites?))\b", re.I)
+
+# One site's verdict: "a rough ground flag", "ground_check is flat", "flags it as rough", "soil is dry".
+SITE_RE = re.compile(r"\b(?:rank|site)\s+#?(\d+)\b", re.I)
+OTHER_SITES_RE = re.compile(r"\b(?:ranks|sites|others?)\b", re.I)
+GROUND, SOIL = r"(?P<verdict>rough|flat)", r"(?P<verdict>dry|wet|unsurveyed)"
+IS = r"(?:(?:is|was|are|of|=|:|as|flag|flagged|rated|classified|marked|identified)\s+)*[\"“'‘]?"
+SITE_VERDICT_RES = [re.compile(pattern, re.I) for pattern in (
+    rf"\bground(?:[ _]check)?\s+{IS}{GROUND}\b",
+    rf"\b{GROUND}[\"”'’]?\s+(?:bare-earth\s+)?ground[ _](?:check|flag)",
+    rf"\bflag(?:s|ged)\s+(?:(?:it|this site|rank \d+|site \d+)\s+)?(?:as\s+)?[\"“'‘]?{GROUND}\b",
+    rf"\bsoil(?:[ _]check)?\s+{IS}{SOIL}\b",
+    rf"\b{SOIL}[\"”'’]?\s+soil\b")]
+# "not flagged as rough", "no wet soil". A percentage is about part of the strip: "3% of it is on wet soil".
+DENIED_RE = re.compile(r"(?:\b(?:not|no|never|without|unlike|than|if)\b|n't|%)(?:\s+[\w-]+){0,4}\s*$", re.I)
 
 
 def to_number(word):
@@ -114,12 +129,32 @@ def wrong_every(sentence, group_of):
     return bad
 
 
-def wrong_groups(sentence, group_of):
+def wrong_verdicts(sentence, df):
+    """"Rank 7 has a rough ground flag" when its ground is flat. Only for a sentence about exactly one site."""
+    ranks = set(SITE_RE.findall(sentence))
+    if len(ranks) != 1 or OTHER_SITES_RE.search(sentence):
+        return []
+    rank = int(ranks.pop())
+    site = df[df["rank"] == rank]
+    wrong = {}                     # the same wrong verdict said twice is one mistake
+    for pattern in SITE_VERDICT_RES:
+        for m in pattern.finditer(sentence):
+            said = m["verdict"].lower()
+            column = VERDICT_COLUMN[said]
+            if site.empty or column not in df.columns or DENIED_RE.search(sentence[:m.start()]):
+                continue
+            real = site.iloc[0][column]
+            if real in VERDICT_COLUMN and real != said:          # "no data" can't contradict anything
+                wrong.setdefault(said, (m.group(), f"{column} is {real} for rank {rank}"))
+    return list(wrong.values())
+
+
+def wrong_claims(sentence, df, group_of):
     """
-    Every wrong claim about a group of sites in one sentence, as (part, why) pairs. group_of(text) gives the
-    sites a text is about, or None if that's unclear (site_report.scope()).
+    Every wrong claim about the sites' verdicts in one sentence, as (part, why) pairs. group_of(text) gives
+    the sites a text is about, or None if that's unclear (site_report.scope()).
     """
     listed = wrong_lists(sentence)
     # the same wrong count shouldn't be flagged twice, once by its list and once by the table
     counted = [] if listed else wrong_counts(sentence, group_of)
-    return listed + counted + wrong_every(sentence, group_of)
+    return listed + counted + wrong_every(sentence, group_of) + wrong_verdicts(sentence, df)

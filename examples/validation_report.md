@@ -10,6 +10,7 @@ Each real runway on the eastern Colorado plains (OurAirports) is checked with th
 | Unpaved (turf, dirt, gravel), all rules | 1/13 (8%) | 4/13 (31%) |
 | Paved, all rules | 2/22 (9%) | 5/22 (23%) |
 | All runways, terrain only (land cover ignored) | 4/35 (11%) | 22/35 (63%) |
+| Only runways that meet the rule on bare-earth data, terrain only | 3/8 (38%) | 8/8 (100%) |
 
 Paved runways are mapped as built-up, and the screen is right to keep new strips off built land, so the terrain-only row is the fairest test of the flatness rule.
 
@@ -23,6 +24,7 @@ The fix above was chosen by looking at the Colorado runways, so its score there 
 | Unpaved (turf, dirt, gravel), all rules | 6/24 (25%) | 10/24 (42%) |
 | Paved, all rules | 1/40 (2%) | 8/40 (20%) |
 | All runways, terrain only (land cover ignored) | 14/65 (22%) | 45/65 (69%) |
+| Only runways that meet the rule on bare-earth data, terrain only | 13/25 (52%) | 24/25 (96%) |
 
 Measured with 3DEP bare earth (65 with data), the typical held-out runway has a median square of 0.91% and roughest 5% of 1.92%, against 1.02% and 2.01% for the Colorado yardstick.
 
@@ -33,7 +35,7 @@ Every pick is measured again with USGS 3DEP bare-earth elevation (10 m, averaged
 | Rule | Sites picked | As flat as a real runway | Roughest 5% of squares, worst pick % |
 |---|---|---|---|
 | Before (every square <= 1.5%) | 4 | 4/4 (100%) | 1.18 |
-| After (smoothed, 5% may be rough) | 15 | 11/15 (73%) | 3.84 |
+| After (smoothed, 5% may be rough) | 15 | 12/15 (80%) | 2.97 |
 
 Every pick under the new rule:
 
@@ -41,19 +43,19 @@ Every pick under the new rule:
 |---|---|---|---|---|---|
 | 1 | 0.19 | 0.54 | 1.01 | 0.16 | yes |
 | 2 | 0.265 | 0.51 | 1.07 | 0.31 | yes |
-| 3 | 0.024 | 1.19 | 2.27 | 0.09 | **no** |
-| 4 | 0.337 | 0.5 | 1.35 | 0.37 | yes |
-| 5 | 0.257 | 0.68 | 1.31 | 0.27 | yes |
-| 6 | 0.422 | 0.94 | 2.31 | 0.56 | **no** |
-| 7 | 0.382 | 0.58 | 1.17 | 0.4 | yes |
-| 8 | 0.212 | 0.72 | 1.32 | 0.22 | yes |
-| 9 | 0.356 | 0.55 | 0.98 | 0.37 | yes |
-| 10 | 0.41 | 1.02 | 3.84 | 0.43 | **no** |
-| 11 | 0.437 | 0.55 | 1.06 | 0.42 | yes |
-| 12 | 0.452 | 0.6 | 0.98 | 0.47 | yes |
-| 13 | 0.425 | 1.29 | 3.63 | 0.64 | **no** |
-| 14 | 0.454 | 0.56 | 1.11 | 0.54 | yes |
-| 15 | 0.602 | 0.74 | 1.04 | 0.63 | yes |
+| 3 | 0.257 | 0.68 | 1.31 | 0.27 | yes |
+| 4 | 0.422 | 0.94 | 2.31 | 0.56 | **no** |
+| 5 | 0.382 | 0.58 | 1.17 | 0.4 | yes |
+| 6 | 0.212 | 0.72 | 1.32 | 0.22 | yes |
+| 7 | 0.292 | 0.64 | 1.05 | 0.38 | yes |
+| 8 | 0.055 | 1.43 | 2.97 | 0.13 | **no** |
+| 9 | 0.452 | 0.6 | 0.98 | 0.47 | yes |
+| 10 | 0.454 | 0.56 | 1.11 | 0.54 | yes |
+| 11 | 0.537 | 0.7 | 1.18 | 0.36 | yes |
+| 12 | 0.602 | 0.74 | 1.04 | 0.63 | yes |
+| 13 | 0.387 | 0.7 | 1.4 | 0.45 | yes |
+| 14 | 0.143 | 0.88 | 2.22 | 0.12 | **no** |
+| 15 | 0.508 | 0.83 | 1.55 | 0.5 | yes |
 
 ## Every runway tested
 

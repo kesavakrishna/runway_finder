@@ -4,9 +4,9 @@ A machine-learning model trained on runs of the real GIS screen, to predict how 
 
 ## Key findings
 
-- **Accuracy:** on runs it never saw, the random forest scores R² 0.80 and is off by 4.5 sites on average, against 0.60 for a straight-line model. The miss is similar across sizes: 4.7 sites when the real count is 0-5, 5.7 when it's 16+ (71 such runs to learn from).
-- **Min separation between sites (m) matters most, closely followed by Max slope per 30 m square (%):** scrambling it drops R² by 1.83, versus 1.79 for the next setting. Across its range the average predicted site count goes from 48.6 to 11.3.
-- **The real-screen check caught a bias:** the surrogate under-predicts at every length (by 5.4 sites on average): from 1,500 to 2,500 m it predicts 26.0 -> 24.4 sites, while the real screen finds 33 -> 26.
+- **Accuracy:** on runs it never saw, the random forest scores R² 0.79 and is off by 4.4 sites on average, against 0.60 for a straight-line model. The miss is similar across sizes: 3.9 sites when the real count is 0-5, 5.7 when it's 16+ (68 such runs to learn from).
+- **Max slope per 30 m square (%) matters most, closely followed by Min separation between sites (m):** scrambling it drops R² by 1.99, versus 1.88 for the next setting. Across its range the average predicted site count goes from 5.6 to 29.8.
+- **The real-screen check caught a bias:** the surrogate under-predicts at every length (by 3.8 sites on average): from 1,500 to 2,500 m it predicts 26.1 -> 22.8 sites, while the real screen finds 32 -> 23.
 
 ## The dataset
 
@@ -20,23 +20,23 @@ A machine-learning model trained on runs of the real GIS screen, to predict how 
 | Min clearance from a turbine (m) | 500 to 3000 | 1000 |
 | Strip length (m) | 1500 to 2500 | 1830 |
 
-Sites found per run: 0 to 99 (median 15).
+Sites found per run: 0 to 92 (median 14.5).
 
 ## Which model predicts best (5-fold cross-validation, on runs each model never saw)
 
 | Model | R² (1 = perfect, 0 = no better than the average) | Average error (sites) |
 |---|---|---|
-| Baseline (always predicts the average) | -0.05 (± 0.04) | 11.7 |
-| Linear regression | 0.60 (± 0.20) | 6.5 |
-| Random forest | 0.80 (± 0.04) | 4.5 |
+| Baseline (always predicts the average) | -0.06 (± 0.05) | 10.9 |
+| Linear regression | 0.60 (± 0.23) | 6.1 |
+| Random forest | 0.79 (± 0.04) | 4.4 |
 
 The random forest's miss, split by how many sites the real screen found:
 
 | Real site count | Runs | Average miss (sites) |
 |---|---|---|
-| 0-5 | 17 | 4.7 |
-| 6-15 | 62 | 3.0 |
-| 16+ | 71 | 5.7 |
+| 0-5 | 17 | 3.9 |
+| 6-15 | 65 | 3.1 |
+| 16+ | 68 | 5.7 |
 
 Most runs find few sites, so the model has seen few examples of large counts and is least accurate there. More runs in that region would help.
 
@@ -46,11 +46,11 @@ How much worse the predictions get (drop in R²) when one setting is scrambled. 
 
 | Rank | Setting | Drop in R² |
 |---|---|---|
-| 1 | Min separation between sites (m) | 1.83 (± 0.57) |
-| 2 | Max slope per 30 m square (%) | 1.79 (± 0.49) |
-| 3 | Max distance to a turbine (m) | 0.09 (± 0.02) |
-| 4 | Min clearance from a turbine (m) | 0.03 (± 0.02) |
-| 5 | Strip length (m) | 0.03 (± 0.02) |
+| 1 | Max slope per 30 m square (%) | 1.99 (± 0.51) |
+| 2 | Min separation between sites (m) | 1.88 (± 0.57) |
+| 3 | Max distance to a turbine (m) | 0.11 (± 0.03) |
+| 4 | Min clearance from a turbine (m) | 0.04 (± 0.02) |
+| 5 | Strip length (m) | 0.04 (± 0.01) |
 
 ## How each setting moves the answer (trend curves)
 
@@ -58,11 +58,11 @@ The average predicted site count at the low end, middle, and high end of each ra
 
 | Setting | Low | Middle | High |
 |---|---|---|---|
-| Max slope per 30 m square (%) | 6.3 at 0.8 | 21.7 at 1.4 | 30.6 at 2 |
-| Min separation between sites (m) | 48.6 at 2000 | 17.4 at 6000 | 11.3 at 10000 |
-| Max distance to a turbine (m) | 17.0 at 3000 | 21.0 at 11500 | 23.1 at 20000 |
-| Min clearance from a turbine (m) | 23.8 at 500 | 19.8 at 1750 | 19.0 at 3000 |
-| Strip length (m) | 22.0 at 1500 | 20.2 at 2000 | 19.3 at 2500 |
+| Max slope per 30 m square (%) | 5.6 at 0.8 | 20.0 at 1.4 | 29.8 at 2 |
+| Min separation between sites (m) | 44.3 at 2000 | 15.8 at 6000 | 11.3 at 10000 |
+| Max distance to a turbine (m) | 15.8 at 3000 | 19.5 at 11500 | 21.6 at 20000 |
+| Min clearance from a turbine (m) | 23.2 at 500 | 18.4 at 1750 | 17.7 at 3000 |
+| Strip length (m) | 21.0 at 1500 | 18.8 at 2000 | 17.6 at 2500 |
 
 ![Surrogate trends](surrogate_trends.png)
 
@@ -72,15 +72,15 @@ Every other setting at the screen's default. The surrogate predicts; the real sc
 
 | Strip length (m) | Surrogate predicts | Real screen finds | Off by |
 |---|---|---|---|
-| 1,500 | 26.0 | 33 | -7.0 |
-| 1,700 | 25.2 | 33 | -7.8 |
-| 1,830 | 25.2 | 34 | -8.8 |
-| 2,000 | 24.8 | 31 | -6.2 |
-| 2,200 | 24.7 | 28 | -3.3 |
-| 2,400 | 24.3 | 27 | -2.7 |
-| 2,500 | 24.4 | 26 | -1.6 |
+| 1,500 | 26.1 | 32 | -5.9 |
+| 1,700 | 24.9 | 31 | -6.1 |
+| 1,830 | 24.6 | 32 | -7.4 |
+| 2,000 | 24.0 | 27 | -3.0 |
+| 2,200 | 23.7 | 26 | -2.3 |
+| 2,400 | 22.9 | 25 | -2.1 |
+| 2,500 | 22.8 | 23 | -0.2 |
 
-The surrogate under-predicts at every length (by 5.4 sites on average): from 1,500 to 2,500 m it predicts 26.0 -> 24.4 sites, while the real screen finds 33 -> 26.
+The surrogate under-predicts at every length (by 3.8 sites on average): from 1,500 to 2,500 m it predicts 26.1 -> 22.8 sites, while the real screen finds 32 -> 23.
 Good on average is not the same as good at one particular point. A likely reason here: the default slope limit sits where the site count changes fastest with slope, and 150 runs spread over 5 settings leave few runs near this exact combination, so nearby runs with more sites pull the prediction around. The usual fix is to add real runs concentrated around the point you care about (adaptive sampling), and this check is how you find out that you need to.
 
 ## Limits

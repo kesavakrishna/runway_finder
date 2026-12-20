@@ -33,7 +33,7 @@ CROSSWIND_LIMIT_KT = 20         # see ASSUMPTION above
 MIN_REPORTS = 30_000            # about 70% of the hours in five years; a station with fewer is skipped
 STATIONS_TO_TRY = 5
 EARTH_RADIUS_KM = 6371
-CACHE_DIR = place.path("validation_cache")
+CACHE_DIR = place.SHARED_CACHE
 ARCHIVE_URL = ("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station={station}"
                "&data=drct&data=sknt&year1={y1}&month1=1&day1=1&year2={y2}&month2=1&day2=1"
                "&tz=Etc/UTC&format=onlycomma&latlon=no&missing=M&trace=T&direct=no&report_type=3")

@@ -139,7 +139,36 @@ class Scoring(unittest.TestCase):
         self.assertEqual(v.surface_group(float("nan")), "unknown")
 
 
+class PlaceReport(unittest.TestCase):
+    def test_the_fair_row_counts_only_runways_that_meet_the_rule(self):
+        import validation_report as vr
+
+        def runway(p95, accepted):
+            option = {"found": False, "terrain_ok": accepted}
+            return {"group": "paved", "flatness": {"p95_slope_pct": p95},
+                    "options": {"before": option, "after": option}}
+        steep, flat, missed = runway(3.0, False), runway(1.2, True), runway(1.4, False)
+        no_data = {**steep, "flatness": None}
+        fair_row = vr.check1_table([steep, flat, missed, no_data])[-1]
+        self.assertTrue(fair_row.endswith("| 1/2 (50%) | 1/2 (50%) |"))
+
+
 class RunwaySets(unittest.TestCase):
+    def test_nearest_runways_come_first_and_none_is_far_east_or_west(self):
+        from unittest import mock
+
+        import pandas as pd
+        airports = pd.DataFrame({"ident": ["NEAR", "FAR", "OTHER_ZONE", "CANADA"], "name": "x",
+                                 "type": "small_airport", "iso_country": ["US", "US", "US", "CA"],
+                                 "longitude_deg": [-95.0, -94.0, -90.0, -95.0]})
+        runways = pd.DataFrame({"airport_ident": airports.ident, "closed": 0, "length_ft": 3000,
+                                "le_latitude_deg": 41.6, "le_longitude_deg": airports.longitude_deg,
+                                "he_latitude_deg": 41.61, "he_longitude_deg": airports.longitude_deg})
+        with mock.patch.object(v, "cached_download", side_effect=lambda name: name), \
+                mock.patch("pandas.read_csv", lambda name, **_: airports if "air" in name else runways):
+            found = v.nearest_runways(41.6, -94.9)
+        self.assertEqual(list(found.airport_ident), ["NEAR", "FAR"])
+
     def test_the_held_out_set_shares_no_runway_with_the_tuning_set(self):
         import tempfile
         from unittest import mock
@@ -159,7 +188,7 @@ class RunwaySets(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             airports.to_csv(os.path.join(folder, "airports.csv"), index=False)
             runways.to_csv(os.path.join(folder, "runways.csv"), index=False)
-            with mock.patch.object(v, "CACHE_DIR", folder):
+            with mock.patch.object(v.place, "SHARED_CACHE", folder):
                 tuning = set(v.load_runways().airport_ident)
                 held = set(v.load_runways(v.HELD_OUT_REGIONS, -180.0, v.HELD_OUT_EAST_EDGE_LON).airport_ident)
         self.assertEqual(tuning, {"CO1"})

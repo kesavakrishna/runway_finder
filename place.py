@@ -21,6 +21,9 @@ LOWER_48 = {"lat": (24.5, 49.5), "lon": (-125.0, -66.5)}
 BOX_WIDTH_KM, BOX_HEIGHT_KM = 52, 44        # the size of the Limon area
 KM_PER_DEGREE = 111.32                      # of latitude; a degree of longitude shrinks toward the poles
 
+# Downloads that mean the same everywhere (airport lists, one station's winds) are kept once, for all places.
+SHARED_CACHE = "validation_cache"
+
 LIMON_BBOX = [-103.95, 39.05, -103.35, 39.45]       # [min_lon, min_lat, max_lon, max_lat]
 
 

@@ -22,6 +22,11 @@ CHECK 2: ARE THE SCREEN'S PICKS REALLY FLAT?  (is it too loose?)
   ground. The yardstick is the real runways, measured the same way: a pick passes if the ground
   under it is at least as flat as under a typical real runway.
 
+ANOTHER PLACE (run_all.py --place)
+  The flatness rule was tuned on the Colorado plains, so each new place gets its own check 1, on the
+  NEARBY_RUNWAYS real runways closest to it. The rule itself never changes from place to place: the
+  aircraft needs the same ground everywhere. The check says how far to trust the rule there.
+
 LIMITS
   - It's a small sample (a few dozen runways), and OurAirports' coordinates can be off. Runways
     whose end coordinates disagree with their listed length are left out of the score and listed.
@@ -38,20 +43,25 @@ Run:
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+import place
 import windrunner_strip_finder as w
 from ground_check import chip_bbox, flatness, footprint_mask, grid_angle, load_3dep_chip, site_flatness
 
 OURAIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/"
-CACHE_DIR = "validation_cache"
+CACHE_DIR = place.path("validation_cache")      # ground around each runway, in this place's map projection
 REGION = "US-CO"
 WEST_EDGE_LON = -104.3      # east of here is the high plains: the same kind of land as the study area
 # A held-out set the fix was never tuned on: the same high plains, in the next states east. West of
 # 101 W, so the screen's map projection (UTM zone 13) still measures lengths to within 0.2%.
 HELD_OUT_REGIONS = ("US-KS", "US-NE")
 HELD_OUT_EAST_EDGE_LON = -101.0
+NEARBY_RUNWAYS = 40         # for another place: how many of the closest real runways to test
+MAX_DEGREES_EAST_WEST = 3.5   # ...but none so far east or west that the map projection distorts lengths
+DOWNLOADS_AT_ONCE = 4
 SKIP_TYPES = ("heliport", "closed", "seaplane_base", "balloonport")
 FT_TO_M = 0.3048
 MIN_RUNWAY_M = 450          # shorter strips are only a few 30 m squares long, too few to test fairly
@@ -77,10 +87,10 @@ GRASSLAND = 30
 # ============================================================================= THE REAL RUNWAYS
 def cached_download(name):
     """Path to one OurAirports CSV, downloaded the first time and reused after that."""
-    path = os.path.join(CACHE_DIR, name)
+    path = os.path.join(place.SHARED_CACHE, name)
     if not os.path.exists(path):
         import requests
-        os.makedirs(CACHE_DIR, exist_ok=True)
+        os.makedirs(place.SHARED_CACHE, exist_ok=True)
         r = requests.get(OURAIRPORTS_URL + name, timeout=w.API_TIMEOUT_S)
         r.raise_for_status()
         with open(path, "wb") as f:
@@ -89,13 +99,30 @@ def cached_download(name):
 
 
 def load_runways(regions=(REGION,), west_edge=WEST_EDGE_LON, east_edge=180.0):
-    """Open runways in `regions` between the two longitudes, with both end coordinates known.
+    """Usable runways in `regions` between the two longitudes.
     The defaults are the eastern Colorado plains, the set the fix was tuned on."""
     import pandas as pd
     airports = pd.read_csv(cached_download("airports.csv"), low_memory=False)
-    runways = pd.read_csv(cached_download("runways.csv"), low_memory=False)
     in_region = airports.iso_region.isin(regions) & airports.longitude_deg.between(west_edge, east_edge)
-    airports = airports[in_region & ~airports.type.isin(SKIP_TYPES)]
+    return usable_runways(airports[in_region])
+
+
+def nearest_runways(lat, lon, how_many=NEARBY_RUNWAYS):
+    """The usable US runways closest to a place, nearest first."""
+    import pandas as pd
+    airports = pd.read_csv(cached_download("airports.csv"), low_memory=False)
+    near = (airports.longitude_deg - lon).abs() <= MAX_DEGREES_EAST_WEST
+    df = usable_runways(airports[near & (airports.iso_country == "US")])
+    north = df.le_latitude_deg - lat
+    east = (df.le_longitude_deg - lon) * np.cos(np.radians(lat))
+    return df.assign(km_away=np.hypot(north, east) * place.KM_PER_DEGREE).nsmallest(how_many, "km_away")
+
+
+def usable_runways(airports):
+    """Open runways at these airports, with both end coordinates known and long enough to test."""
+    import pandas as pd
+    runways = pd.read_csv(cached_download("runways.csv"), low_memory=False)
+    airports = airports[~airports.type.isin(SKIP_TYPES)]
     df = runways.merge(airports[["ident", "name"]], left_on="airport_ident", right_on="ident")
     ends = ["le_latitude_deg", "le_longitude_deg", "he_latitude_deg", "he_longitude_deg"]
     long_enough = df.length_ft * FT_TO_M >= MIN_RUNWAY_M
@@ -224,6 +251,13 @@ def check_runway(row, to_utm, to_lonlat):
             "flatness": flatness(bare, bxs, bys, cx, cy, u, listed)}
 
 
+def check_runways(runways, to_utm, to_lonlat):
+    """check_runway() for each row, a few at a time because most of the work is downloading."""
+    with ThreadPoolExecutor(DOWNLOADS_AT_ONCE) as pool:
+        return list(pool.map(lambda row: check_runway(row, to_utm, to_lonlat),
+                             [row for _, row in runways.iterrows()]))
+
+
 def main():
     import pandas as pd
     from pyproj import Transformer
@@ -231,13 +265,16 @@ def main():
     import validation_report
     to_utm = Transformer.from_crs("EPSG:4326", w.UTM_CRS, always_xy=True)
     to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+    if place.CENTER:
+        check_place(to_utm, to_lonlat)
+        return
     runways = load_runways()
     print(f"Check 1: {len(runways)} real runways")
-    results = [check_runway(row, to_utm, to_lonlat) for _, row in runways.iterrows()]
+    results = check_runways(runways, to_utm, to_lonlat)
     ruler = yardstick(results)
     held_out = load_runways(HELD_OUT_REGIONS, -180.0, HELD_OUT_EAST_EDGE_LON)
     print(f"Check 1 again, on {len(held_out)} held-out runways (Kansas and Nebraska)")
-    held_out = [check_runway(row, to_utm, to_lonlat) for _, row in held_out.iterrows()]
+    held_out = check_runways(held_out, to_utm, to_lonlat)
     print("Check 2: the screen's picks, before and after the fix")
     prep = w.prepare()
     picks = {name: check_picks(prep, settings, to_lonlat) for name, settings in OPTIONS.items()}
@@ -247,6 +284,20 @@ def main():
     pd.json_normalize(pick_rows).to_csv("validation_picks.csv", index=False)
     validation_report.write(results, picks, ruler, held_out)
     print("Saved validation_report.md, validation_runways.csv, validation_heldout.csv, validation_picks.csv")
+
+
+def check_place(to_utm, to_lonlat):
+    """Check 1 for a place other than Limon, on the real runways nearest to it."""
+    import pandas as pd
+
+    import validation_report
+    runways = nearest_runways(*place.CENTER)
+    farthest = round(runways.km_away.max())
+    print(f"Check 1: the {len(runways)} nearest real runways (up to {farthest} km away)")
+    results = check_runways(runways, to_utm, to_lonlat)
+    pd.json_normalize(results).to_csv(place.path("validation_runways.csv"), index=False)
+    validation_report.write_place(results, farthest, place.path("validation_report.md"))
+    print(f"Saved {place.path('validation_report.md')} and validation_runways.csv")
 
 
 if __name__ == "__main__":

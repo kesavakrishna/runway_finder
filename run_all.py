@@ -22,7 +22,7 @@ Run:
   python run_all.py --skip-ml       # skip the surrogate model (its first run is the slowest step)
   python run_all.py --tests         # also run the test suite at the end
   python run_all.py --dry-run       # show what would run, without running anything
-  python run_all.py --place "41.60,-94.90"     # screen another US place (steps 1-2b only, for now)
+  python run_all.py --place "41.60,-94.90"     # screen another US place (the steps that work anywhere)
 If no API key is found, the LLM steps are skipped automatically, as with --no-llm.
 """
 
@@ -67,7 +67,7 @@ STEPS = [
      "outputs": "project_report.md"},
 ]
 # The steps that work for any place. The others still describe or depend on the Limon area.
-ANY_PLACE_STEPS = ("GIS screen", "Ground check", "Soil check")
+ANY_PLACE_STEPS = ("GIS screen", "Ground check", "Soil check", "Validation")
 TESTS = {"name": "Tests", "args": ["-m", "unittest", "discover", "tests"], "llm": False, "limit": None,
          "outputs": ""}
 

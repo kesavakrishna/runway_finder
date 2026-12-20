@@ -155,8 +155,17 @@ buildings). That fix is now a requirement in the model (REQ-011), and REQ-002 sa
 |---|---|---|
 | Real runways accepted (terrain only) | 4/35 | 22/35 |
 | Held-out runways accepted (terrain only) | 14/65 | 45/65 |
+| Iowa runways accepted (terrain only) | 5/40 | 18/40 |
+| West Texas runways accepted (terrain only) | 9/39 | 20/39 |
+| **All four regions: only runways that meet the rule on bare-earth data** | **24/45** | **44/45** |
 | Sites picked near Limon | 4 | 15 |
 | Picks as flat as a typical real runway | 4/4 | 11/15 |
+
+**Does the rule work outside the plains?** The last row answers that. Iowa and Texas accept fewer real runways,
+but mostly because those runways are steeper than the WindRunner's limit: small airports may go up to 2%. Counting
+only the runways that meet the limit on accurate bare-earth data, the screen accepts 44 of 45. So the rule stays the
+same everywhere. `run_all.py --place` repeats this test on the 40 real runways nearest to the place. One caution: only
+3 of Iowa's 40 runways meet the limit, so Iowa's own score rests on 3.
 
 A third check is done by eye: `aerial.py` shows each site's aerial photo with the runway drawn on. Rank 1's
 photo shows the strip crossing three field boundaries (likely fences) that no map shows; rank 3's, which the

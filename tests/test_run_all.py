@@ -36,8 +36,8 @@ class Plan(unittest.TestCase):
 
     def test_another_place_runs_only_the_steps_that_work_anywhere(self):
         steps, skipped = run_all.plan(use_llm=True, run_tests=True, elsewhere=True)
-        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check"])
-        self.assertEqual(len(skipped), 6)
+        self.assertEqual(names(steps), ["GIS screen", "Ground check", "Soil check", "Validation"])
+        self.assertEqual(len(skipped), 5)
 
     def test_llm_steps_have_time_limits(self):
         steps, _ = run_all.plan(use_llm=True)

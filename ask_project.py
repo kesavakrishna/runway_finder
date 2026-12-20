@@ -24,6 +24,7 @@ import json
 import sys
 
 import llm
+import place
 import project_data as pdata
 import site_report as sr
 from agent_tuner import parse_json
@@ -78,10 +79,13 @@ def tool_site_requirements(rank):
 def tool_validation():
     """The headline numbers of validate.py: real runways accepted, and picks as flat as a real runway."""
     from ground_check import RUNWAY_YARDSTICK, as_flat_as_runways
+    out = {"nearby": runway_counts("validation_runways")}
+    if place.CENTER:                          # the rest of the validation is about Limon
+        return out
     runways = pdata.load("validation_runways")
     runways = runways[runways["tested"]]
     picks = pdata.load("validation_picks").dropna(subset=["flatness.median_slope_pct"])
-    out = {"runways_tested": len(runways)}
+    out["runways_tested"] = len(runways)
     for option in ("before", "after"):
         rows = picks[picks["option"] == option]
         flat = sum(as_flat_as_runways({"median_slope_pct": r["flatness.median_slope_pct"],
@@ -92,6 +96,21 @@ def tool_validation():
                        "sites_picked": len(rows), "picks_as_flat_as_a_real_runway": int(flat)}
     out["held_out"] = held_out_counts()
     return out
+
+
+def runway_counts(source):
+    """
+    Check 1 in four numbers. Many real runways are steeper than the aircraft's limit, and rejecting those is
+    right, so the fair score counts only the runways that meet the limit on bare-earth data.
+    """
+    import windrunner_strip_finder as w
+    runways = pdata.load(source)
+    runways = runways[runways["tested"]]
+    accepted = runways["options.after.terrain_ok"].astype(bool)
+    meets = runways["flatness.p95_slope_pct"] <= w.MAX_SLOPE_PCT
+    return {"real_runways_tested": len(runways), "accepted": int(accepted.sum()),
+            "meet_the_slope_rule_on_bare_earth": int(meets.sum()),
+            "accepted_of_those_that_meet_it": int((accepted & meets).sum())}
 
 
 def held_out_counts():
@@ -111,7 +130,7 @@ def tool_changes(last=10):
     return {"changes": list(reversed(pdata.load("change_log")))[:int(last)]}
 
 
-_PREP = {}       # the screen's loaded maps, kept after the first what-if (loading takes a few seconds)
+_PREP = {}       # each place's loaded maps, kept after the first what-if (loading takes a few seconds)
 
 
 def tool_what_if(settings):
@@ -125,9 +144,9 @@ def tool_what_if(settings):
     not_numbers = [k for k, v in settings.items() if not isinstance(v, (int, float)) or isinstance(v, bool)]
     if unknown or not_numbers:
         return {"error": allowed}
-    if "prep" not in _PREP:
-        _PREP["prep"] = w.prepare()
-    sites, stats, _ = w.run(_PREP["prep"], settings)
+    if place.NAME not in _PREP:
+        _PREP[place.NAME] = w.prepare()
+    sites, stats, _ = w.run(_PREP[place.NAME], settings)
     model = dt.parse_model(pdata.load("model"))
     fails = [rid for rid, (s, _) in dt.check_run(model, stats["settings"], sites).items() if s == "FAIL"]
     top = [{k: s[k] for k in ("rank", "mean_slope_pct", "end_to_end_grade_pct", "nearest_turbine_m")}
@@ -146,8 +165,8 @@ TOOLS = {
                      "none", ["requirements", "traceability"]),
     "site_requirements": (tool_site_requirements, "every modeled requirement checked against one site",
                           '{"rank": <int>}', ["sites", "model"]),
-    "validation": (tool_validation, "how the screen did against 35 real runways (plus a held-out set) "
-                   "and bare-earth heights, before and after the flatness fix", "none",
+    "validation": (tool_validation, "how the screen did against the real runways near this place (for "
+                   "Limon also a held-out set, and before and after the flatness fix)", "none",
                    ["validation_runways", "validation_heldout", "validation_picks"]),
     "changes": (tool_changes, "recent decisions that changed the project (lessons approved, rule changes, "
                 "evals): when, by whom and why", '{"last": <optional int, default 10>}',
@@ -175,7 +194,7 @@ If the tools can't answer the question, say so in the answer instead of guessing
 
 def system_prompt(tools):
     listed = "\n".join(f"- {name}: {about}. Args: {args}" for name, (_, about, args, _) in tools.items())
-    return SYSTEM.format(tools=listed)
+    return SYSTEM.format(tools=listed) + f"\nThe place being screened: the area around {place.NAME}."
 
 
 # ============================================================================= THE LOOP

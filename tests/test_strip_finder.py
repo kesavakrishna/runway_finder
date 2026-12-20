@@ -15,13 +15,14 @@ from pyproj import Transformer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import place  # noqa: E402
 import windrunner_strip_finder as w  # noqa: E402
 
 
 def fake_layers(bbox, height):
     """A coarse grid over bbox, in the shape load_layers() returns, with one height everywhere."""
     left, bottom, right, top = Transformer.from_crs(
-        "EPSG:4326", w.UTM_CRS, always_xy=True).transform_bounds(*bbox)
+        "EPSG:4326", place.UTM_CRS, always_xy=True).transform_bounds(*bbox)
     xs, ys = np.linspace(left, right, 20), np.linspace(top, bottom, 20)
     return np.full((20, 20), height), np.full((20, 20), 30), xs, ys
 
@@ -33,21 +34,36 @@ class MapCache(unittest.TestCase):
             cache = os.path.join(folder, "layers.npz")
             dem, landcover, xs, ys = fake_layers(saved_area, height=1.0)
             np.savez_compressed(cache, dem=dem, landcover=landcover, xs=xs, ys=ys)
-            with mock.patch.object(w, "load_layers", return_value=fake_layers(w.BBOX, height=2.0)) as download, \
+            with mock.patch.object(w, "load_layers", return_value=fake_layers(place.BBOX, height=2.0)) as download, \
                     mock.patch.object(w, "load_turbines", return_value=None), \
-                    mock.patch.object(w, "load_winds", return_value=None):
+                    mock.patch.object(w, "load_winds", return_value=None), \
+                    mock.patch.object(w, "load_soil_map", return_value=None):
                 w.prepare(cache)                      # may replace the saved maps...
                 prep = w.prepare(cache)               # ...and then must reuse them
             return prep, download.call_count
 
     def test_maps_of_the_same_area_are_reused(self):
-        prep, downloads = self.prepare_with_saved(w.BBOX)
+        prep, downloads = self.prepare_with_saved(place.BBOX)
         self.assertEqual((downloads, prep["dem"][0, 0]), (0, 1.0))
 
     def test_maps_of_another_area_are_downloaded_again_once(self):
-        other = [w.BBOX[0] - 1, w.BBOX[1], w.BBOX[2] - 1, w.BBOX[3]]
+        left, bottom, right, top = place.BBOX
+        other = [left - 1, bottom, right - 1, top]
         prep, downloads = self.prepare_with_saved(other)
         self.assertEqual((downloads, prep["dem"][0, 0]), (1, 2.0))
+
+
+class NoSites(unittest.TestCase):
+    def test_an_empty_run_clears_the_old_sites(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(place, "path", lambda name: os.path.join(folder, name)), \
+                mock.patch.object(w, "prepare", return_value={}), \
+                mock.patch.object(w, "run", return_value=([], {"n_sites": 0}, None)):
+            old = os.path.join(folder, "windrunner_candidates.csv")
+            open(old, "w").close()
+            with self.assertRaises(SystemExit):
+                w.main()
+            self.assertFalse(os.path.exists(old))
 
 
 if __name__ == "__main__":

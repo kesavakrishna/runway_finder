@@ -9,6 +9,9 @@ Run:
   Review      flag a wrong sentence in the site report, see whether a check catches it, approve lessons
   Validation  how the screen did against real runways and bare-earth heights, before and after the fix
 
+The sidebar picks the place. Screening a new one downloads its maps (under a minute); its site report and
+validation appear once run_all.py --place has made them.
+
 The app computes nothing itself: it reads through project_data.py (the data layer) or calls the
 project's own code. The Ask and Review tabs need the LLM (NVIDIA_API_KEY); the rest works offline.
 """
@@ -24,6 +27,7 @@ import change_log
 import digital_thread as dt
 import feedback_loop as fl
 import ground_check as gc
+import place
 import project_data as pdata
 import soil
 import windrunner_strip_finder as w
@@ -37,6 +41,7 @@ SLIDERS = {
     "strip_length_m": ("Strip length (m)", 1500, 3500, 50),
     "smooth_squares": ("Smooth heights over N x N squares (1 = off)", 1, 5, 2),
     "allow_rough_pct": ("Rough squares allowed under a strip (%)", 0, 10, 1),
+    "allow_wet_pct": ("Flood-prone soil allowed under a strip (%, 100 = ignore soil)", 0, 100, 5),
 }
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
                 "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct"]
@@ -45,16 +50,38 @@ STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
 
 
 # ============================================================================= THE SCREEN
-@st.cache_resource(show_spinner="Loading the maps (once)...")
-def prepared():
+@st.cache_resource(show_spinner="Loading the maps (a new place takes about half a minute)...")
+def prepared(center):
+    """The maps of the current place. `center` is only the cache's label, so each place keeps its own."""
     return w.prepare()
 
 
 @st.cache_data(show_spinner="Running the screen...")
-def run_screen(settings_items):
-    """The real screen. Cached per settings, so going back to earlier settings is instant."""
-    sites, stats, fits = w.run(prepared(), dict(settings_items))
+def run_screen(center, settings_items):
+    """The real screen. Cached per place and settings, so going back to earlier settings is instant."""
+    sites, stats, fits = w.run(prepared(center), dict(settings_items))
     return sites, stats, fits
+
+
+def place_sidebar():
+    """
+    Choose a place screened before, or type a new one; everything after this reads that place's files.
+    shortcut: the place is one setting for the whole app, so two people using it at once would switch each
+    other's place. Pass the place through as an argument before hosting it for several users.
+    """
+    st.sidebar.header("Place")
+    typed = st.sidebar.text_input("Screen a new place", placeholder="Sweetwater, TX", key="new_place")
+    if typed and typed != st.session_state.get("last_typed"):
+        try:
+            lat, lon, name = place.find(typed)
+            st.session_state.setdefault("found_places", {})[name] = (lat, lon)
+            st.session_state["place"] = name
+            st.session_state["last_typed"] = typed
+        except (ValueError, OSError) as e:      # no such place, or no internet
+            st.sidebar.error(str(e))
+    places = {**place.screened(), **st.session_state.get("found_places", {})}
+    name = st.sidebar.selectbox("Place", list(places), key="place")
+    place.use(places[name], name)
 
 
 def settings_sidebar():
@@ -81,7 +108,7 @@ def check_columns(sites):
     checked = st.session_state.setdefault("checks", {})
     keys = [(s["x"], s["y"], s["angle_deg"], s["strip_length_m"]) for s in sites]
     if st.button("Check the ground and soil under these sites (downloads, cached)"):
-        to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+        to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
         try:
             for key, s in zip(keys, sites):
                 m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
@@ -96,8 +123,11 @@ def check_columns(sites):
 
 def screen_tab():
     settings = settings_sidebar()
-    sites, stats, fits = run_screen(tuple(sorted(settings.items())))
-    prep = prepared()
+    prep = prepared(place.CENTER)
+    if not w.has_turbines_on_map(prep):
+        st.warning(f"There are no wind turbines around {place.NAME}, so there is no wind farm to serve.")
+        return
+    sites, stats, fits = run_screen(place.CENTER, tuple(sorted(settings.items())))
     left, right = st.columns([3, 2])
     with left:
         fig = w.map_figure(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"])
@@ -142,7 +172,7 @@ def show_answer(result):
 def ask_tab():
     st.caption("The agent answers by calling tools on the project's data; it computes nothing itself. "
                "Try: \"Which rough sites are within 2 km of a turbine?\"")
-    history = st.session_state.setdefault("chat", [])
+    history = st.session_state.setdefault("chat", {}).setdefault(place.NAME, [])     # one chat per place
     question = st.chat_input("Ask about the project")
     if question:
         with st.spinner("The agent is calling tools..."):
@@ -219,8 +249,27 @@ def change_log_table():
 
 
 # ============================================================================= VALIDATION
+def nearby_runways(counts):
+    """The fair score: real runways that meet the aircraft's slope limit, and how many the screen accepts."""
+    tested, meets = counts["real_runways_tested"], counts["meet_the_slope_rule_on_bare_earth"]
+    st.caption(f"The flatness rule, tested on {tested} real runways near {place.NAME}: the screen accepts "
+               f"{counts['accepted']}. Many real runways are steeper than the WindRunner allows, so the fair "
+               f"test is the {meets} that meet its limit on bare-earth data.")
+    st.metric("Runways that meet the limit, accepted by the screen",
+              f"{counts['accepted_of_those_that_meet_it']} of {meets}")
+
+
 def validation_tab():
     numbers = ask_project.tool_validation()
+    nearby_runways(numbers["nearby"])
+    if not place.CENTER:
+        limon_validation(numbers)
+    with st.expander("The full validation report"):
+        st.markdown(pdata.load("validation_report"))
+
+
+def limon_validation(numbers):
+    """What only Limon has: before and after the flatness fix, the picks re-measured, the held-out runways."""
     rows = [{"": label, "Before the fix": numbers["before"][key], "After": numbers["after"][key]}
             for label, key in [("Real runways accepted (terrain only)", "runways_accepted_terrain_only"),
                                ("Real runways accepted (all rules)", "runways_accepted_all_rules"),
@@ -234,13 +283,13 @@ def validation_tab():
         st.caption(f"Held-out check, on {held['runways_tested']} runways in western Kansas and Nebraska "
                    f"that the fix was never tuned on: {held['before_accepted_terrain_only']} accepted "
                    f"before the fix, {held['after_accepted_terrain_only']} after (terrain only).")
-    with st.expander("The full validation report"):
-        st.markdown(pdata.load("validation_report"))
 
 
 def main():
     st.set_page_config(page_title="WindRunner airstrip screen", layout="wide")
+    place_sidebar()
     st.title("WindRunner airstrip screen")
+    st.caption(f"The area around {place.NAME}")
     tabs = st.tabs(["Screen", "Ask", "Review", "Validation"])
     for tab, show in zip(tabs, [screen_tab, ask_tab, review_tab, validation_tab]):
         with tab:

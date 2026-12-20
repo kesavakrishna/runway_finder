@@ -52,7 +52,7 @@ import windrunner_strip_finder as w
 from ground_check import chip_bbox, flatness, footprint_mask, grid_angle, load_3dep_chip, site_flatness
 
 OURAIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/"
-CACHE_DIR = place.path("validation_cache")      # ground around each runway, in this place's map projection
+CACHE_DIR = "validation_cache"      # in the place's folder, because the ground is saved in its projection
 REGION = "US-CO"
 WEST_EDGE_LON = -104.3      # east of here is the high plains: the same kind of land as the study area
 # A held-out set the fix was never tuned on: the same high plains, in the next states east. West of
@@ -152,12 +152,12 @@ def runway_geometry(row, to_utm):
 # ============================================================================= DOWNLOADS
 def load_chip(name, cx, cy, half_m, to_lonlat):
     """The screen's own data (Copernicus elevation, WorldCover) around (cx, cy), cached."""
-    path = os.path.join(CACHE_DIR, f"chip_{name}.npz")
+    path = os.path.join(place.path(CACHE_DIR), f"chip_{name}.npz")
     if os.path.exists(path):
         z = np.load(path)
         return z["dem"], z["landcover"], z["xs"], z["ys"]
     dem, landcover, xs, ys = w.load_layers(bbox=chip_bbox(cx, cy, half_m, to_lonlat))
-    os.makedirs(CACHE_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     np.savez_compressed(path, dem=dem, landcover=landcover, xs=xs, ys=ys)
     return dem, landcover, xs, ys
 
@@ -263,8 +263,8 @@ def main():
     from pyproj import Transformer
 
     import validation_report
-    to_utm = Transformer.from_crs("EPSG:4326", w.UTM_CRS, always_xy=True)
-    to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+    to_utm = Transformer.from_crs("EPSG:4326", place.UTM_CRS, always_xy=True)
+    to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     if place.CENTER:
         check_place(to_utm, to_lonlat)
         return

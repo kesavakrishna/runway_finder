@@ -33,7 +33,6 @@ CROSSWIND_LIMIT_KT = 20         # see ASSUMPTION above
 MIN_REPORTS = 30_000            # about 70% of the hours in five years; a station with fewer is skipped
 STATIONS_TO_TRY = 5
 EARTH_RADIUS_KM = 6371
-CACHE_DIR = place.SHARED_CACHE
 ARCHIVE_URL = ("https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station={station}"
                "&data=drct&data=sknt&year1={y1}&month1=1&day1=1&year2={y2}&month2=1&day2=1"
                "&tz=Etc/UTC&format=onlycomma&latlon=no&missing=M&trace=T&direct=no&report_type=3")
@@ -42,12 +41,12 @@ STATIONS_URL = "https://mesonet.agron.iastate.edu/sites/networks.php?network=_AL
 
 def cached_text(name, url):
     """The text behind a web address, downloaded once and kept in the cache folder."""
-    path = os.path.join(CACHE_DIR, name)
+    path = os.path.join(place.SHARED_CACHE, name)
     if not os.path.exists(path):
         import requests
         r = requests.get(url, timeout=120)
         r.raise_for_status()
-        os.makedirs(CACHE_DIR, exist_ok=True)
+        os.makedirs(place.SHARED_CACHE, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(r.text)
     with open(path, encoding="utf-8") as f:
@@ -68,14 +67,17 @@ def nearest_stations(stations, lat, lon, how_many=STATIONS_TO_TRY):
     return [{"id": r.stid, "name": r.station_name, "km_away": round(r.km)} for r in s.itertuples()]
 
 
-@functools.lru_cache(maxsize=1)
 def station():
-    """The weather station that stands for this place: the nearest one with enough reports."""
-    if place.CENTER is None:
-        return LIMON_STATION
+    """The weather station that stands for the current place."""
+    return LIMON_STATION if place.CENTER is None else station_near(*place.CENTER)
+
+
+@functools.lru_cache
+def station_near(lat, lon):
+    """The nearest weather station with enough reports."""
     import pandas as pd
     stations = pd.read_csv(io.StringIO(cached_text("stations.csv", STATIONS_URL)), dtype={"stid": str})
-    for candidate in nearest_stations(stations, *place.CENTER):
+    for candidate in nearest_stations(stations, lat, lon):
         reports = len(station_winds(candidate["id"])[1])
         if reports >= MIN_REPORTS:
             print(f"Winds from {candidate['name']} ({candidate['id']}), {candidate['km_away']} km away")

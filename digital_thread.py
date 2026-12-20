@@ -50,6 +50,7 @@ import operator
 import os
 import re
 
+import place
 import windrunner_strip_finder as w
 
 REQ_FILE = "requirements.json"
@@ -558,7 +559,7 @@ def write_report(path, reqs, quality, rewrites, consistency, settings, provenanc
     5 test cases, 6 traceability matrix, 7 what needs attention (a to-do item for every non-OK row).
     It only formats results that were already computed; nothing new is calculated here.
     """
-    lines = (["# WindRunner airstrip siting: digital thread report", "",
+    lines = ([f"# WindRunner airstrip siting near {place.NAME}: digital thread report", "",
               "_Illustrative requirements and model written for this demo; not Radia data._", ""]
              + summary_section(reqs, stats, rows)
              + quality_section(reqs, quality, rewrites)
@@ -683,7 +684,7 @@ def main():
     # Part 7: the traceability matrix, the test file, and the report.
     rows = build_trace(reqs, model, quality, consistency, provenance, verification, tests)
     save_outputs(tests, rejected, rows)
-    write_report("thread_report.md", reqs, quality, rewrites, consistency, settings, provenance, stats,
+    write_report(place.path("thread_report.md"), reqs, quality, rewrites, consistency, settings, provenance, stats,
                  verification, tests, rejected, rows)
     print("Saved thread_report.md, traceability.csv, test_cases.json, thread_sites.png, thread_sites.csv")
 
@@ -703,7 +704,7 @@ def run_screen(settings):
     prep = w.prepare()
     sites, stats, fits = w.run(prep, settings)
     w.save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"],
-                   png="thread_sites.png", csv="thread_sites.csv")
+                   png=place.path("thread_sites.png"), csv=place.path("thread_sites.csv"))
     return sites, stats
 
 
@@ -735,9 +736,9 @@ def llm_steps(reqs, model, quality, use_llm):
 def save_outputs(tests, rejected, rows):
     """Save the test cases and the traceability matrix (the report is written separately)."""
     import pandas as pd
-    with open("test_cases.json", "w") as f:
+    with open(place.path("test_cases.json"), "w") as f:
         json.dump({"tests": tests, "rejected": rejected}, f, indent=2)
-    pd.DataFrame(rows).to_csv("traceability.csv", index=False)
+    pd.DataFrame(rows).to_csv(place.path("traceability.csv"), index=False)
 
 
 if __name__ == "__main__":

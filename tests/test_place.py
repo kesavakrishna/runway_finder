@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import place  # noqa: E402
+import project_data as pdata  # noqa: E402
 import wind  # noqa: E402
 
 IOWA = (41.6, -94.9)
@@ -34,10 +35,30 @@ class Places(unittest.TestCase):
         self.assertEqual(out.stdout.split(), ["EPSG:32615", folder, "-95.21", "41.4", "-94.59", "41.8"])
 
     def test_bad_places_are_refused(self):
-        for text in ("Iowa", "41.6", "-94.9,41.6", "64.8,-147.7", "nan,nan"):     # swapped; Alaska
+        for text in ("41.6", "-94.9,41.6", "64.8,-147.7", "nan,nan"):     # swapped; Alaska
             with self.assertRaises(ValueError, msg=text):
                 place.parse(text)
-        self.assertEqual(place.parse("41.60, -94.90"), IOWA)
+        self.assertEqual(place.find("41.60, -94.90"), (*IOWA, "41.60, -94.90"))
+
+    def test_a_town_is_looked_up_and_an_unknown_one_is_refused(self):
+        reply = mock.Mock()
+        reply.json.return_value = [{"lat": "32.4709519", "lon": "-100.4059380",
+                                    "display_name": "Sweetwater, Nolan County, Texas, 79556, United States"}]
+        with mock.patch("requests.get", return_value=reply):
+            self.assertEqual(place.find("Sweetwater, TX"), (32.471, -100.406, "Sweetwater, Nolan County, Texas"))
+            reply.json.return_value = []
+            with self.assertRaises(ValueError):
+                place.find("Nowhereville")
+
+    def test_switching_places_moves_everything_and_switching_back_restores_limon(self):
+        self.addCleanup(place.use)
+        place.use(IOWA, "Iowa")
+        self.assertEqual((place.NAME, place.UTM_CRS), ("Iowa", "EPSG:32615"))
+        sites, requirements = pdata.path("sites"), pdata.path("requirements")
+        self.assertIn(os.path.join("places", "41.600_-94.900"), sites)
+        self.assertNotIn("places", os.path.relpath(requirements, ROOT))       # shared by every place
+        place.use()
+        self.assertEqual((place.NAME, place.UTM_CRS, place.FOLDER), (place.LIMON, "EPSG:32613", ""))
 
 
 def stations(*rows):
@@ -64,8 +85,8 @@ class WeatherStation(unittest.TestCase):
         with mock.patch.object(place, "CENTER", IOWA), \
                 mock.patch.object(wind, "cached_text", return_value=csv), \
                 mock.patch.object(wind, "station_winds", lambda sid: (None, np.zeros(reports[sid]))):
-            wind.station.cache_clear()
-            self.addCleanup(wind.station.cache_clear)
+            wind.station_near.cache_clear()
+            self.addCleanup(wind.station_near.cache_clear)
             self.assertEqual(wind.station()["id"], "DSM")
 
 

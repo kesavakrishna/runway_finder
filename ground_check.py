@@ -27,9 +27,8 @@ import numpy as np
 import place
 import windrunner_strip_finder as w
 
-# Shared with validate.py, so a site measured by one is reused by the other.
-CACHE_DIR = place.path("validation_cache")
-CANDIDATES = place.path("windrunner_candidates.csv")
+CACHE_DIR = "validation_cache"   # in the place's folder; shared with validate.py, which reuses the sites
+CANDIDATES = "windrunner_candidates.csv"
 THREEDEP = "3dep-seamless"       # USGS bare-earth elevation on the Planetary Computer
 THREEDEP_GSD = 10                # use its 10 m version (it also has a 30 m one)
 NO_DATA_BELOW_M = -1000          # 3DEP marks missing heights with a huge negative number
@@ -67,10 +66,10 @@ def chip_bbox(cx, cy, half_m, to_lonlat):
 # ============================================================================= BARE-EARTH HEIGHTS
 def load_3dep_chip(name, cx, cy, half_m, to_lonlat):
     """USGS 3DEP bare-earth elevation around (cx, cy), averaged to 30 m squares, cached."""
-    path = os.path.join(CACHE_DIR, f"3dep_{name}.npz")
+    path = os.path.join(place.path(CACHE_DIR), f"3dep_{name}.npz")
     if not os.path.exists(path):
         dem, xs, ys = download_3dep(chip_bbox(cx, cy, half_m, to_lonlat))
-        os.makedirs(CACHE_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         np.savez_compressed(path, dem=dem, xs=xs, ys=ys)
     z = np.load(path)
     dem = np.where(z["dem"] > NO_DATA_BELOW_M, z["dem"], np.nan)
@@ -100,7 +99,7 @@ def download_3dep(bbox):
         parts = [f.squeeze().rio.clip_box(*bbox) for f in files]
         tile = parts[0] if len(parts) == 1 else merge_arrays(parts)
         # "average" makes each 30 m square the mean of the 10 m squares inside it.
-        grid = tile.rio.reproject(w.UTM_CRS, resolution=w.RES_M, resampling=Resampling.average)
+        grid = tile.rio.reproject(place.UTM_CRS, resolution=w.RES_M, resampling=Resampling.average)
         return grid.values.astype("float64"), grid.x.values, grid.y.values
     finally:
         for f in files:     # close the remote files, or GDAL complains when Python exits
@@ -165,11 +164,12 @@ def verdict(m):
     return "flat" if as_flat_as_runways(m) else "rough"
 
 
-def main(path=CANDIDATES):
+def main():
     """Add the ground check columns to the screen's table (replacing them if they're already there)."""
     import pandas as pd
     from pyproj import Transformer
-    to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+    path = place.path(CANDIDATES)
+    to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     df = pd.read_csv(path).drop(columns=GROUND_COLUMNS, errors="ignore")
     measured = [site_flatness(r.x, r.y, r.angle_deg, r.strip_length_m, to_lonlat) for r in df.itertuples()]
     df["ground_median_slope_pct"] = [m["median_slope_pct"] if m else None for m in measured]

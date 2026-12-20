@@ -46,6 +46,7 @@ import numpy as np
 from scipy import ndimage
 
 import place
+import soil_map
 import wind
 from scipy.signal import fftconvolve
 
@@ -53,11 +54,9 @@ from scipy.signal import fftconvolve
 # Every number the analysis uses lives here, so nothing important is hidden deeper in the code.
 
 # Area of interest: around Limon, Colorado (several wind farms), or the place you ask for (see place.py):
-#   python run_all.py --place "41.60,-94.90"
-BBOX = place.BBOX               # [min_lon, min_lat, max_lon, max_lat]
-# UTM is a map projection whose coordinates are in meters, so distances are simple math
-# (Pythagoras) instead of latitude/longitude trigonometry. Zone 13N covers most of Colorado.
-UTM_CRS = place.UTM_CRS
+#   python run_all.py --place "Sweetwater, TX"
+# place.BBOX is the area's box, and place.UTM_CRS its map projection. UTM coordinates are in meters, so
+# distances are simple math (Pythagoras) instead of latitude/longitude trigonometry.
 RES_M = 30                      # size of one grid square in meters (matches the 30 m elevation data)
 
 STRIP_LENGTH_M = 1830           # ~6,000 ft, WindRunner's stated runway length
@@ -69,6 +68,7 @@ MAX_SLOPE_PCT = 1.5             # how steep ONE 30 m square may be (1.5% = 0.45 
 # plains; with both, it accepts 22 of them. 3 squares = 90 m, the strip's width; 5% is about 7 of
 # the ~150 squares under a 1,830 m strip. Set them to 1 and 0 to get the old strict rule back.
 SMOOTH_SQUARES = 3              # average heights over an N x N block before measuring slope (1 = off)
+ALLOW_WET_PCT = 5.0             # % of squares under a runway allowed on soil that floods (100 = ignore soil)
 ALLOW_ROUGH_PCT = 5.0           # % of squares under a runway allowed over the slope limit (REQ-011).
                                 # Land cover is never relaxed: no runway may cross water or buildings.
 ANGLES_DEG = range(0, 180, 15)  # runway directions to try: 0, 15, 30, ... 165 (12 angles). 180+ would
@@ -102,14 +102,14 @@ FFT_ROUNDING_SLACK = 0.5        # the FFT gives 60.9999 instead of 61; this slac
 BLOCKED_RULE_OUT_M = 90         # after a blocked approach, skip this far around it and try the next spot
 MAX_TRIES = 20_000              # safety limit so the site-picking loop always ends
 
-SAME_AREA_M = 10 * RES_M        # saved maps whose edges are this close to BBOX's count as the same area
+SAME_AREA_M = 10 * RES_M        # saved maps whose edges are this close to the area's count as the same area
 
 STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 API_TIMEOUT_S = 60              # give up on the online turbine API after this many seconds
 
 
 # ============================================================================= STEP 1: GET THE DATA
-def load_layers(bbox=BBOX, crs=UTM_CRS, res=RES_M):
+def load_layers(bbox=None, crs=None, res=RES_M):
     """
     Download elevation and land cover for the area, both on ONE shared 30 m grid.
 
@@ -124,6 +124,7 @@ def load_layers(bbox=BBOX, crs=UTM_CRS, res=RES_M):
     import planetary_computer
     import pystac_client
     from odc.stac import load as stac_load
+    bbox, crs = bbox or place.BBOX, crs or place.UTM_CRS
 
     # STAC is a standard search API for map and satellite data. We ask Microsoft's Planetary
     # Computer catalog which data tiles cover our area. sign_inplace adds short-lived access
@@ -150,7 +151,7 @@ def load_layers(bbox=BBOX, crs=UTM_CRS, res=RES_M):
     return dem, landcover, dem_ds["x"].values, dem_ds["y"].values
 
 
-def load_turbines(bbox=BBOX, margin_deg=TURBINE_MARGIN_DEG):
+def load_turbines(bbox=None, margin_deg=TURBINE_MARGIN_DEG):
     """
     Turbine longitude, latitude and total height (m) from the US Wind Turbine Database.
     Uses a local CSV (uswtdb*.csv next to the script) if present, otherwise tries the online API.
@@ -159,6 +160,7 @@ def load_turbines(bbox=BBOX, margin_deg=TURBINE_MARGIN_DEG):
     We keep turbines slightly OUTSIDE the area too (margin_deg, roughly 10 km),
     because a turbine just past the edge of the map can still sit in a runway's approach path.
     """
+    bbox = bbox or place.BBOX
     lo_x, lo_y = bbox[0] - margin_deg, bbox[1] - margin_deg
     hi_x, hi_y = bbox[2] + margin_deg, bbox[3] + margin_deg
     box = (lo_x, lo_y, hi_x, hi_y)
@@ -257,12 +259,12 @@ def strip_footprint(length_px, width_px, angle_deg):
 
 
 def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M, res=RES_M,
-                angles=ANGLES_DEG, allow_share=0.0, hard_mask=None):
+                angles=ANGLES_DEG, allow_share=0.0, hard_mask=None, wet=None, allow_wet_share=1.0):
     """
     For every square: could a runway centered here fit entirely on "yes" squares (at any of the
     12 angles)? And what is the average slope under it at the flattest angle that fits?
     With allow_share > 0, up to that share of the squares may be "no", but never a square that is
-    False in hard_mask (the land-cover rule).
+    False in hard_mask (the land-cover rule). With a `wet` map, at most allow_wet_share may be wet.
 
     THE IDEA: picture a rubber stamp shaped like the runway. Press it on the yes/no map at one
     position and count the "yes" squares under it. If the count equals the stamp's size, the whole
@@ -294,6 +296,9 @@ def find_strips(mask, slope_pct, length_m=STRIP_LENGTH_M, width_m=STRIP_WIDTH_M,
         if allow_share > 0 and hard_mask is not None:
             hard_counts = fftconvolve(hard_mask.astype("float32"), k, mode="same")
             fits &= hard_counts >= fp.sum() - FFT_ROUNDING_SLACK           # and none breaks the hard rule
+        if wet is not None and allow_wet_share < 1:
+            wet_counts = fftconvolve(wet.astype("float32"), k, mode="same")
+            fits &= wet_counts <= fp.sum() * allow_wet_share + FFT_ROUNDING_SLACK
         mean_slope = fftconvolve(s, k, mode="same") / fp.sum()  # average slope under the stamp
         better = fits & (mean_slope < best_slope)             # fits AND flatter than any angle so far
         best_angle[better] = ang
@@ -605,7 +610,7 @@ def save_table(sites, csv):
 
     if sites:
         # Convert UTM meters back to longitude/latitude (EPSG:4326 is the standard GPS system).
-        to_ll = Transformer.from_crs(UTM_CRS, "EPSG:4326", always_xy=True)
+        to_ll = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
         df = pd.DataFrame(sites)
         df["lon"], df["lat"] = to_ll.transform(df["x"].values, df["y"].values)
         df.to_csv(csv, index=False)
@@ -627,20 +632,21 @@ DEFAULT_SETTINGS = {
     "strip_length_m": STRIP_LENGTH_M,
     "smooth_squares": SMOOTH_SQUARES,
     "allow_rough_pct": ALLOW_ROUGH_PCT,
+    "allow_wet_pct": ALLOW_WET_PCT,
 }
 
 
-def covers_area(xs, ys, bbox=BBOX):
-    """True if a saved grid (its column and row coordinates) covers bbox, and not some other area."""
+def covers_area(xs, ys):
+    """True if a saved grid (its column and row coordinates) covers the current place, not another one."""
     from pyproj import Transformer
 
-    to_utm = Transformer.from_crs("EPSG:4326", UTM_CRS, always_xy=True)
-    wanted = np.array(to_utm.transform_bounds(*bbox))             # left, bottom, right, top in meters
+    to_utm = Transformer.from_crs("EPSG:4326", place.UTM_CRS, always_xy=True)
+    wanted = np.array(to_utm.transform_bounds(*place.BBOX))             # left, bottom, right, top in meters
     saved = np.array([xs.min(), ys.min(), xs.max(), ys.max()])
     return bool(np.all(np.abs(saved - wanted) <= SAME_AREA_M))
 
 
-def prepare(cache=place.path("layers_cache.npz")):
+def prepare(cache=None):
     """
     The SLOW part, done once per script run: load everything the analysis needs.
 
@@ -650,23 +656,25 @@ def prepare(cache=place.path("layers_cache.npz")):
          and needs the internet, but the land doesn't change. So the first run saves the maps to
          layers_cache.npz, and every later run of any script loads that file in about a second.
          Delete the file to force a fresh download.
-         If the saved maps cover a different area than BBOX, they are downloaded again.
+         If the saved maps cover a different area (place.BBOX), they are downloaded again.
       2. Returning everything in one dict saves time WITHIN a run. A script calls prepare() once,
          then run() as many times as it likes with the data already in memory. agent_tuner.py does
          this for its 7 trials.
 
     Returns a dict: dem, landcover, xs, ys (the grid), slope (computed once here), turbines as
-    (x, y, height) in UTM meters or None, and winds as (direction, speed) arrays or None.
+    (x, y, height) in UTM meters or None, winds as (direction, speed) arrays or None, and wet, the
+    soil map, or None.
     """
     import os
     from pyproj import Transformer
 
+    cache = cache or place.path("layers_cache.npz")
     layers = None
     if os.path.exists(cache):
         with np.load(cache) as z:
             layers = z["dem"], z["landcover"], z["xs"], z["ys"]
         if not covers_area(layers[2], layers[3]):
-            print(cache, "covers a different area than BBOX; downloading the maps again")
+            print(cache, "covers a different area; downloading the maps again")
             layers = None
     if layers:
         dem, landcover, xs, ys = layers
@@ -680,11 +688,21 @@ def prepare(cache=place.path("layers_cache.npz")):
     turbines_xyh = None
     if turbines is not None:
         # The database gives longitude/latitude; convert to UTM meters to match the grid.
-        to_utm = Transformer.from_crs("EPSG:4326", UTM_CRS, always_xy=True)
+        to_utm = Transformer.from_crs("EPSG:4326", place.UTM_CRS, always_xy=True)
         tx, ty = to_utm.transform(turbines[0], turbines[1])
         turbines_xyh = (np.asarray(tx), np.asarray(ty), turbines[2])
     return {"dem": dem, "landcover": landcover, "xs": xs, "ys": ys,
-            "slope": slope_percent(dem), "turbines": turbines_xyh, "winds": load_winds()}
+            "slope": slope_percent(dem), "turbines": turbines_xyh, "winds": load_winds(),
+            "wet": load_soil_map(xs, ys)}
+
+
+def load_soil_map(xs, ys):
+    """Which squares have soil that floods (see soil_map.py), or None if that can't be downloaded."""
+    try:
+        return soil_map.load(xs, ys)
+    except Exception as e:  # keep going without soil: soil.py still flags the wet sites afterwards
+        print("Could not load the soil map (searching without it). Error:", e)
+        return None
 
 
 def load_winds():
@@ -704,10 +722,11 @@ def add_wind_coverage(sites, winds):
         site["wind_coverage_pct"] = round(wind.coverage_pct(site["true_heading_deg"], *winds), 1)
 
 
-def strip_grids(dem, landcover, s, angles=ANGLES_DEG, slope=None):
+def strip_grids(dem, landcover, s, angles=ANGLES_DEG, slope=None, wet=None):
     """
     Steps 2 and 3 with settings s: the yes/no map, then where a runway fits.
     `slope` is the unsmoothed slope if it was already computed (prepare() does that once).
+    `wet` is the soil map; without it, soil is ignored.
     Returns (suitable, fits, best_angle, best_slope). validate.py calls this too, so it tests
     exactly the rules the screen uses.
     """
@@ -716,7 +735,8 @@ def strip_grids(dem, landcover, s, angles=ANGLES_DEG, slope=None):
     suitable = suitable_mask(slope, landcover, max_slope=s["max_slope_pct"])
     buildable = np.isin(landcover, SUITABLE_LANDCOVER)
     fits, best_angle, best_slope = find_strips(suitable, slope, length_m=s["strip_length_m"], angles=angles,
-                                               allow_share=s["allow_rough_pct"] / 100, hard_mask=buildable)
+                                               allow_share=s["allow_rough_pct"] / 100, hard_mask=buildable,
+                                               wet=wet, allow_wet_share=s["allow_wet_pct"] / 100)
     return suitable, fits, best_angle, best_slope
 
 
@@ -731,7 +751,7 @@ def run(prep, settings=None):
     # {**defaults, **settings} merges two dicts; keys in `settings` win over the defaults.
     s = {**DEFAULT_SETTINGS, **(settings or {})}
     suitable, fits, best_angle, best_slope = strip_grids(prep["dem"], prep["landcover"], s,
-                                                         slope=prep["slope"])
+                                                         slope=prep["slope"], wet=prep.get("wet"))
     sites, skipped = select_sites(fits, best_angle, best_slope, prep["xs"], prep["ys"], prep["dem"],
                                   prep["turbines"], top_n=int(s["top_n"]), min_sep=s["min_separation_m"],
                                   max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"],
@@ -743,6 +763,7 @@ def run(prep, settings=None):
         "strip_center_pixels": int(fits.sum()),                         # squares a runway could center on
         "n_sites": len(sites),
         "skipped_for_blocked_approach": skipped,
+        "soil_map_used": prep.get("wet") is not None and s["allow_wet_pct"] < 100,
     }
     if sites:
         stats["best_mean_slope_pct"] = min(x["mean_slope_pct"] for x in sites)
@@ -761,8 +782,15 @@ def has_turbines_on_map(prep):
                                                           prep["dem"].shape) is not None
 
 
-def main(settings=None, png=place.path("windrunner_candidates.png"),
-         csv=place.path("windrunner_candidates.csv")):
+def clear_old_sites():
+    """Remove the last run's sites when this run found none, so no later step mistakes them for today's."""
+    import os
+    for name in ("windrunner_candidates.csv", "windrunner_candidates.png", "run_settings.json"):
+        if os.path.exists(place.path(name)):
+            os.remove(place.path(name))
+
+
+def main(settings=None):
     """Run the whole screen once with default settings and save the map, table and run_settings.json."""
     import json
     prep = prepare()
@@ -772,9 +800,13 @@ def main(settings=None, png=place.path("windrunner_candidates.png"),
     if place.CENTER:
         stats["wind_station"] = wind.station()
     print(json.dumps(stats, indent=2))
+    place.remember()
     if not sites:
-        raise SystemExit("No site in this area passes every rule.")
-    save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"], png=png, csv=csv)
+        clear_old_sites()
+        raise SystemExit("No site in this area passes every rule. In hilly country the only flat ground is often "
+                         "river bottom that floods: the app's flood-prone soil slider shows what that rule removes.")
+    save_outputs(prep["dem"], fits, sites, prep["xs"], prep["ys"], prep["turbines"],
+                 png=place.path("windrunner_candidates.png"), csv=place.path("windrunner_candidates.csv"))
     # site_report.py reads this file so its report knows which settings produced the table
     with open(place.path("run_settings.json"), "w") as f:
         json.dump(stats, f, indent=2)

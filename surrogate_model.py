@@ -60,7 +60,7 @@ TOP_N_FOR_STUDY = 100
 RUNS_FILE = "surrogate_runs.csv"
 # Screen settings the design doesn't vary. Every saved run records them, so runs made by an older
 # version of the screen (e.g. before smoothing was switched on) are never mixed with new ones.
-SCREEN_SETTINGS = ("smooth_squares", "allow_rough_pct")
+SCREEN_SETTINGS = ("smooth_squares", "allow_rough_pct", "allow_wet_pct")
 MUCH_BIGGER = 1.5         # the report says "by far" / "grows" only when one number is 1.5x the other
 
 # The experiment's numbers, in one place.

@@ -40,6 +40,18 @@ class App(unittest.TestCase):
         self.assertEqual(len(failing), 1)
         self.assertIn("REQ-005", failing[0])
 
+    def test_a_place_without_turbines_or_results_says_so_and_limon_comes_back(self):
+        import place
+        self.addCleanup(place.use)
+        with mock.patch("place.find", return_value=(33.0, -87.0, "Nowhere, Alabama")), \
+                mock.patch("windrunner_strip_finder.prepare", return_value={"turbines": None}):
+            self.app.text_input(key="new_place").set_value("Nowhere, AL").run()
+        self.assertFalse(self.app.exception)
+        self.assertIn("no wind turbines around Nowhere, Alabama", self.app.warning[0].value)
+        self.assertTrue(any('run_all.py --place "33.0,-87.0"' in i.value for i in self.app.info))
+        self.app.selectbox(key="place").set_value(place.LIMON).run()
+        self.assertEqual(len(self.panel()), 9)
+
     def test_the_check_button_fills_in_ground_and_soil(self):
         button = next(b for b in self.app.button if b.label.startswith("Check the ground and soil"))
         with mock.patch("ground_check.site_flatness", return_value=None), \

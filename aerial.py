@@ -16,6 +16,7 @@ import os
 
 import numpy as np
 
+import place
 import windrunner_strip_finder as w
 
 CACHE_DIR = "validation_cache"
@@ -33,10 +34,10 @@ def runway_corners(x, y, angle_deg, length_m, width_m=w.STRIP_WIDTH_M):
 
 def site_photo(x, y, angle_deg, length_m):
     """Path to a PNG of the site's aerial photo with the runway outlined (downloaded once, then cached)."""
-    path = os.path.join(CACHE_DIR, f"naip_{round(x)}_{round(y)}_{round(angle_deg)}_{round(length_m)}.png")
+    path = os.path.join(place.path(CACHE_DIR), f"naip_{round(x)}_{round(y)}_{round(angle_deg)}_{round(length_m)}.png")
     if not os.path.exists(path):
         image, extent, crs, year = download(x, y, length_m)
-        os.makedirs(CACHE_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         draw(image, extent, crs, year, runway_corners(x, y, angle_deg, length_m), path)
     return path
 
@@ -49,7 +50,7 @@ def download(x, y, length_m):
     from pyproj import Transformer
     from rioxarray.merge import merge_arrays
     half = length_m / 2 + MARGIN_M
-    to_lonlat = Transformer.from_crs(w.UTM_CRS, "EPSG:4326", always_xy=True)
+    to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     lons, lats = to_lonlat.transform([x - half, x + half], [y - half, y + half])
     bbox = [min(lons), min(lats), max(lons), max(lats)]
     catalog = pystac_client.Client.open(w.STAC_URL, modifier=planetary_computer.sign_inplace)
@@ -75,7 +76,7 @@ def draw(image, extent, crs, year, corners, path):
     another one (NAIP uses NAD83 UTM), so they're converted first."""
     import matplotlib.pyplot as plt
     from pyproj import Transformer
-    to_photo = Transformer.from_crs(w.UTM_CRS, crs, always_xy=True)
+    to_photo = Transformer.from_crs(place.UTM_CRS, crs, always_xy=True)
     xs, ys = to_photo.transform([c[0] for c in corners], [c[1] for c in corners])
     fig, ax = plt.subplots(figsize=(7, 7))
     ax.imshow(image, extent=extent)

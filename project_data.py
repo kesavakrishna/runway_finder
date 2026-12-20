@@ -26,6 +26,8 @@ from datetime import datetime
 
 import pandas as pd
 
+import place
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Every source: (file, what it is, the command that makes it).
@@ -40,7 +42,7 @@ SOURCES = {
               "(an input file)"),
     "traceability": ("traceability.csv", "the digital thread's matrix: requirement -> model -> result",
                      "python digital_thread.py"),
-    "validation_runways": ("validation_runways.csv", "35 real runways checked with the screen's rules",
+    "validation_runways": ("validation_runways.csv", "real runways checked with the screen's rules",
                            "python validate.py"),
     "validation_heldout": ("validation_heldout.csv", "held-out real runways (Kansas, Nebraska) the "
                            "flatness fix was never tuned on", "python validate.py"),
@@ -60,13 +62,16 @@ SOURCES = {
     "change_log": ("change_log.jsonl", "every decision that changed the project's behavior: when, who, why",
                    'python change_log.py "<what changed and why>"'),
 }
+# These belong to the whole project. Every other source belongs to one place (see place.py).
+SHARED = ("requirements", "model", "feedback", "lessons", "change_log")
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 
 
 def path(name):
     if name not in SOURCES:
         raise KeyError(f"unknown source {name!r}; known sources: {', '.join(SOURCES)}")
-    return os.path.join(HERE, SOURCES[name][0])
+    folder = "" if name in SHARED else place.FOLDER
+    return os.path.join(HERE, folder, SOURCES[name][0])
 
 
 def source(name):
@@ -89,7 +94,10 @@ def load(name):
     """
     p = path(name)
     if not os.path.exists(p):
-        raise FileNotFoundError(f"{SOURCES[name][0]} doesn't exist yet; run: {SOURCES[name][2]}")
+        command = SOURCES[name][2]
+        if place.CENTER and name not in SHARED:
+            command = f'python run_all.py --place "{place.CENTER[0]},{place.CENTER[1]}"'
+        raise FileNotFoundError(f"{SOURCES[name][0]} doesn't exist yet; run: {command}")
     if p.endswith(".csv"):
         return pd.read_csv(p)
     with open(p, encoding="utf-8") as f:

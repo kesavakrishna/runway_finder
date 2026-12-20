@@ -30,15 +30,16 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
-| `soil.py` | What ground each site sits on, from the USDA soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
-| `place.py` | Where the screen looks: Limon by default, or any place in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
+| `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods. |
+| `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
+| `place.py` | Where the screen looks: Limon by default, or any town or coordinates in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
 | `validate.py` | Checks the screen against the real world. Check 1: does it accept 35 real runways on the Colorado plains (OurAirports), and 65 held-out ones in Kansas and Nebraska? Check 2: are its picks as flat as those runways, measured with bare-earth data? Both run before and after the flatness fix it led to. `validation_report.py` writes the report. |
 | `project_data.py` | The data layer: one place to read every source (requirements, model, sites, validation, the agent's trials, the surrogate's runs), each with the file it came from and when that file was last written. |
 | `ask_project.py` | Ask the project a question in plain English. An agent answers by calling tools built on the data layer (or by running the real screen for a what-if), so the code computes every fact. The harness refuses unknown tools, limits the steps, checks every number in the answer against the tool results, and lists the sources it used. |
 | `feedback_loop.py` | Turns reviewer feedback into tests and lessons. A flagged sentence is saved with its data and re-checked on every test run; if no check catches it, the LLM proposes one general lesson, which reaches the report writer only after an engineer approves it (`lessons.json`). |
 | `aerial.py` | The check a person does by eye: the USDA NAIP aerial photo of a site with the runway drawn on, to spot fences, roads, buildings and gullies the maps can't see. Shown in the app. |
 | `app.py` | The demo app (Streamlit): the screen with live sliders and requirements check, the ask agent, the review loop, and the validation scores, on one page. |
-| `wind.py` | Five years of hourly winds at Limon's airport (Iowa Environmental Mesonet): each site's share of hours with a crosswind of 20 knots or less for its heading. That's how REQ-010 is verified. |
+| `wind.py` | Five years of hourly winds at the nearest airport (Iowa Environmental Mesonet): each site's share of hours with a crosswind of 20 knots or less for its heading. That's how REQ-010 is verified. |
 | `change_log.py` | The change log (`change_log.jsonl`): every decision that changed how the project behaves (lessons approved or rejected, rule changes, eval results), with when, who and why. Shown in the app's Review tab. |
 | `eval_report.py` | Scores the LLM-written report over several runs with the project's own checks (wrong comparisons, unverified numbers, fallbacks, failures, time), so a change such as an approved lesson or a different model shows its effect in numbers. |
 | `claims.py` | Claims first (`python site_report.py --claims`): the model states its comparisons as JSON, the code checks each one exactly, and the report is written from the true ones only. Checking data instead of reading prose needs no patterns for new phrasings. |
@@ -91,9 +92,10 @@ Without an API key, the LLM steps are skipped automatically.
    Downloads data once (cached in `layers_cache.npz`), writes `windrunner_candidates.png`, `windrunner_candidates.csv`, `run_settings.json`.
    Then `python ground_check.py` adds a bare-earth "flat / rough" check of each site to the CSV.
    Then `python soil.py` adds a "dry / wet" check from the USDA soil survey.
-   **Another place:** `python run_all.py --place "41.60,-94.90"` screens a Limon-sized area around any latitude,longitude in
-   the lower 48 states, with the nearest airport's winds, and saves to `places/`. Only this step works elsewhere so far, and the
-   flatness rule has only been tested on the high plains.
+   **Another place:** `python run_all.py --place "Sweetwater, TX"` (or `"32.47,-100.41"`) screens a Limon-sized area around
+   any place in the lower 48 states, with the nearest airport's winds, and saves to `places/`. The site report, digital thread,
+   Ask agent and app work there too; the agent tuner and surrogate model run for Limon only. The app's sidebar picks the place.
+   Town names are looked up with OpenStreetMap.
 2. Optional: write `site_notes.txt` with what you saw on satellite imagery, one line per site, e.g. `2: close to I-70`.
 3. `python site_report.py` writes `site_report.md`.
 4. `python agent_tuner.py` writes `agent_summary.md`, `agent_trace.json`, `agent_best_sites.png`, `agent_best_sites.csv`.
@@ -114,6 +116,7 @@ Ask and review (both use the LLM):
 ## Example outputs
 
 Fixed copies from one run with default settings, in `examples/`. LLM output varies from run to run.
+They were made before soil joined the search, so their sites differ from the tables below.
 
 - [`project_report.md`](examples/project_report.md): **start here.** Everything below in one file, with an
   at-a-glance table, all three maps and charts, and the caveats.
@@ -159,7 +162,7 @@ buildings). That fix is now a requirement in the model (REQ-011), and REQ-002 sa
 | West Texas runways accepted (terrain only) | 9/39 | 20/39 |
 | **All four regions: only runways that meet the rule on bare-earth data** | **24/45** | **44/45** |
 | Sites picked near Limon | 4 | 15 |
-| Picks as flat as a typical real runway | 4/4 | 11/15 |
+| Picks as flat as a typical real runway | 4/4 | 12/15 |
 
 **Does the rule work outside the plains?** The last row answers that. Iowa and Texas accept fewer real runways,
 but mostly because those runways are steeper than the WindRunner's limit: small airports may go up to 2%. Counting
@@ -168,10 +171,10 @@ same everywhere. `run_all.py --place` repeats this test on the 40 real runways n
 3 of Iowa's 40 runways meet the limit, so Iowa's own score rests on 3.
 
 A third check is done by eye: `aerial.py` shows each site's aerial photo with the runway drawn on. Rank 1's
-photo shows the strip crossing three field boundaries (likely fences) that no map shows; rank 3's, which the
+photo shows the strip crossing three field boundaries (likely fences) that no map shows; rank 8's, which the
 ground check flags as rough, shows eroded gullies beside it and a dirt road across its north end.
 
-The fix nearly triples the good sites, but lets a few rough ones through: roughness about 10 m across that the
+The fix triples the good sites, but lets a few rough ones through: roughness about 10 m across that the
 screen's 30 m data can't see. That's why `ground_check.py` now re-measures every pick and flags the rough
 ones, rather than trusting the screen.
 
@@ -182,6 +185,21 @@ The fix was chosen on the same 35 runways it's scored on, so check 1 is repeated
 1.48% bare earth, against 0.79% for the ones it accepts). Small airports may be built up to 2%; the
 WindRunner screen asks for 1.5%.
 
+## Soil: searching for dry ground
+
+Flat, open land is often flat because it's a river bottom. The screen used to check soil only afterwards, so it kept
+choosing wet ground. Now flood-prone soil is part of the search (`soil_map.py`), and USDA's live survey
+checks every pick again (`soil.py`):
+
+| Sites that are both flat and dry | Soil checked afterwards | Soil in the search |
+|---|---|---|
+| Limon, Colorado | 7 of 15 | 10 of 15 (2 more are flat but partly unsurveyed) |
+| Sweetwater, Texas | not compared | 14 of 15 |
+| Western Iowa (41.60, -94.90) | 0 of 7 | no sites: all the flat ground is river bottom |
+
+The second check still matters. The search's map can't say how often ground ponds, and one Sweetwater site turned
+out to be 27% on clay that does. Neither source measures how much weight the ground can carry.
+
 ## Wind and earthwork
 
 - **Wind (REQ-010).** Five years of hourly winds at Limon's airport give each site's wind coverage: the share of
@@ -191,7 +209,7 @@ WindRunner screen asks for 1.5%.
   aircraft; the WindRunner's own limit isn't public), and it matters: at 16 knots, east-west runways drop to
   about 93% and would fail.
 - **Earthwork.** The ground check estimates the earth to cut and fill to grade each strip, from bare-earth
-  heights. The 4 rough sites need the most (106,600-249,300 m3), the flat ones 31,500-92,700 m3: a cost
+  heights. The 3 rough sites need the most (156,400-249,300 m3), the flat ones 31,500-93,800 m3: a cost
   figure that ranks sites differently from slope alone.
 
 ## Evals: measuring the LLM, not trusting one run
@@ -247,9 +265,9 @@ verification (every site vs. every modeled requirement) ──► test cases ─
 Things to try:
 
 - Change `strip.lengthM >= 1830` in the `.sysml` file to `3500` and rerun. The screen follows the model, so
-  fewer sites qualify (15 drop to 13 in the default area; up to 3,000 m the screen still finds its maximum of
+  fewer sites qualify (15 drop to 10 in the default area; up to 3,000 m the screen still finds its maximum of
   15), and the checker flags that the model no longer matches the requirement text.
-- Change REQ-002's `<= 1.5` to `<= 1.0` and rerun: the screen finds 12 sites instead of 15, and the agent's
+- Change REQ-002's `<= 1.5` to `<= 1.0` and rerun: the screen finds 10 sites instead of 15, and the agent's
   slope range shrinks to 0.8-1.0%, because both read the same model.
 - Fix REQ-003 (the model says 1.2%, the text says 1.0%) and watch it move from INCONSISTENT to OK.
 - Change REQ-005's `>= 1000` to `>= 2000` and rerun `agent_tuner.py`. The agent reads its allowed ranges

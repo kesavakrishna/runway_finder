@@ -39,6 +39,7 @@ import time
 import pandas as pd
 
 import llm
+import place
 import windrunner_strip_finder as w
 
 # ============================================================================= WHAT THE MODEL IS TOLD
@@ -46,7 +47,7 @@ import windrunner_strip_finder as w
 # column. Without this it would have to guess, and guesses turn into confident mistakes.
 DATA_DICTIONARY = """\
 rank                  1 = best. Sites are ranked by mean_slope_pct (flatter is better).
-x, y                  site center in UTM zone 13N meters (easting, northing)
+x, y                  site center in UTM meters (easting, northing)
 lon, lat              site center in degrees
 angle_deg             internal orientation code (ignore; use true_heading_deg / approx_runway)
 true_heading_deg      runway direction as a compass bearing, 0-180 (true north, not magnetic)
@@ -56,7 +57,7 @@ end_to_end_grade_pct  elevation difference between the two runway ends divided b
 elevation_m           average ground elevation of the two runway ends, meters
 nearest_turbine_m     distance from the strip center to the closest wind turbine, meters
 part77_penetrations   turbines that poke through the simplified approach surface (0 = clear)
-wind_coverage_pct     % of hours (5 years at Limon airport) with a crosswind of 20 knots or less
+wind_coverage_pct     % of hours (5 years at the area's airport) with a crosswind of 20 knots or less
 ground_p95_slope_pct  slope of the roughest 5% of the strip, re-measured with USGS bare-earth 10 m data
 ground_earthwork_m3   rough earth to cut and fill to grade the strip (bare-earth data); a cost comparison
 ground_check          "flat" if that ground is at least as flat as a typical real runway, "rough" if not
@@ -74,7 +75,8 @@ LIMITATIONS = """\
 - Elevation is the 30 m Copernicus GLO-30 surface model (includes buildings and trees), smoothed over 90 m;
   too coarse for engineering. The ground_check column re-measures each site with finer bare-earth data.
 - Land cover is ESA WorldCover 2021 at 10 m, resampled to 30 m; narrow roads are often missed.
-- Soil comes from the USDA survey map, whose lines can be tens of meters off. It doesn't measure strength.
+- The search avoided soil that floods, and soil_check looked again with newer data. Both use USDA's soil
+  survey, whose lines can be tens of meters off. It doesn't measure strength.
 - No soil bearing strength, official flood zones, wetlands, land ownership, roads, power lines, or airspace
   data yet.
 - Runway orientation was chosen for flatness, not for prevailing winds.
@@ -114,8 +116,12 @@ NO_THINKING_NOTE = ("_(The model ran out of thinking room twice here, so this se
                     "thinking off, which makes more mistakes. The checks below cover it like the rest.)_")
 
 
-def load_inputs(folder="."):
-    """Read the sites table, plus the run settings and your notes if those files exist."""
+def load_inputs(folder=None):
+    """
+    Read the sites table, plus the run settings and your notes if those files exist: from `folder`, or
+    from the current place's own files.
+    """
+    folder = folder or place.FOLDER
     df = pd.read_csv(os.path.join(folder, "windrunner_candidates.csv"))
     settings = {}
     p = os.path.join(folder, "run_settings.json")
@@ -546,8 +552,8 @@ def main():
     check, n_bad, n_wrong = check_sections(report, df, settings, notes)
     if with_claims:
         check += claims.claims_section(claim_results)
-    with open("site_report.md", "w", encoding="utf-8") as f:
-        f.write("# WindRunner airstrip screen: site report\n\n" + report + check + "\n")
+    with open(place.path("site_report.md"), "w", encoding="utf-8") as f:
+        f.write(f"# WindRunner airstrip screen near {place.NAME}: site report\n\n" + report + check + "\n")
     print(f"Saved site_report.md - {n_bad} unverified number(s), {n_wrong} wrong comparison(s)")
 
 

@@ -13,6 +13,7 @@ uswtdbCSV.zip
 
 # Download cache (recreated by windrunner_strip_finder.py)
 layers_cache.npz
+soil_map.npz
 
 # Maps and results of places other than Limon (run_all.py --place)
 /places/
@@ -32,7 +33,7 @@ layers_cache.npz
 /test_cases.json
 /thread_sites.csv
 /thread_sites.png
-/surrogate_runs.csv
+/surrogate_runs*.csv
 /surrogate_report.md
 /surrogate_trends.png
 /project_report.md

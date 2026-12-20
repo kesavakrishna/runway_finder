@@ -67,7 +67,7 @@ class Resume(unittest.TestCase):
         self.assertEqual(sm.finished_runs(self.path, self.design), 4)
 
     def test_runs_from_an_older_screen_are_not_reused(self):
-        self.save(self.design[:4], screen={"smooth_squares": 1, "allow_rough_pct": 0})   # before the fix
+        self.save(self.design[:4], screen={**sm.w.DEFAULT_SETTINGS, "allow_wet_pct": 100})  # before soil
         self.assertEqual(sm.finished_runs(self.path, self.design), 0)
 
     def test_runs_from_a_different_design_are_not_reused(self):

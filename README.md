@@ -100,7 +100,7 @@ Without an API key, the LLM steps are skipped automatically.
 
 ```
 python scan_state.py CO               # Colorado: about 6 minutes the first time, about 1 minute after that
-python scan_state.py CO KS TX IA OK IL MN WY --check 100   # several states as one list
+python scan_state.py CO KS TX IA OK IL MN WY --check 100 --per-state 20   # several states as one list
 ```
 
 The eight-state run took about 3 hours the first time on top of an earlier Colorado-Kansas-Texas run (which
@@ -109,7 +109,8 @@ took 3 hours itself), and 35 minutes again once the maps were cached.
 A site must be within 10 km of a wind turbine, so most of a state never needs downloading. The scan covers the turbines
 with as few Limon-sized areas as it can (36 for Colorado's 3,320 turbines), runs the same screen on each, 4 at a time,
 and merges the sites into one list. The flattest 40 (`--check 100` for more) also get every check: ground, soil,
-roads, land, airspace, flood zone and wetlands. Then the checked sites are numbered again by how few problems the
+roads, land, airspace, flood zone and wetlands. The flattest sites cluster in one state (Texas has 81 of the
+flattest 100), so `--per-state 20` also checks the flattest 20 of every state. Then the checked sites are numbered again by how few problems the
 checks found (`build_rank`, with the problems listed in `problems`), so the most buildable site comes first, not
 just the flattest. A check with no data counts as a problem: a site nobody could check isn't as ready as one
 that passed.
@@ -117,22 +118,35 @@ that passed.
 ![Airstrip sites near the wind farms of eight central states](examples/central_us_sites.png)
 
 Colorado, Kansas, Texas, Iowa, Oklahoma, Illinois, Minnesota and Wyoming have 48,416 turbines, covered by 539
-areas, and 4,677 sites. Of the flattest 100, 83 are in Texas. None passes every check, and 6 have one problem each:
+areas, and 4,677 sites. 221 were checked: the flattest 100 plus the flattest 20 of each state. One site passes
+every check, and 8 have one problem each:
 
-| Build rank | Flatness rank | Where | The one problem |
+| Build rank | Flatness rank | Where | The problem |
 |---|---|---|---|
-| 1 | 7 | west Texas | no FEMA flood map there |
-| 2, 3 | 21, 35 | west Texas, 130 km north of 1 | a road crosses the strip |
-| 4, 5, 6 | 56, 62, 81 | the south Texas coastal plain | weak soil for an unpaved road |
+| 1 | 1201 | southern Wyoming, 65 km north of Laramie | none found |
+| 2 | 45 | Red River Valley, Minnesota | wet soil |
+| 3, 4, 5 | 56, 62, 81 | the south Texas coastal plain | clay subgrade |
+| 6, 7, 8 | 833, 923, 1007 | southern Wyoming, 30–40 km west of 1 | clay subgrade |
+| 9 | 1617 | southern Wyoming | a road crosses the strip |
+
+The best site is far down the flatness list: flat land is often flat because a river made it, and rivers bring
+wet soil, flood zones and roads. Without the per-state picks it would never have been checked.
+
+The aerial photos of the top 6 (looked at by eye, Dec 2026): both Wyoming sites are open grazing land with nothing
+across the strip (a ranch track passes just outside one end of number 6). The 4 farm sites are plowed fields, and
+3 of them (numbers 2, 3 and 4) have a dirt farm track across the strip that OpenStreetMap doesn't show. Easy to
+move, but "no mapped road" isn't "no road".
 
 What held the others back:
 
-- **Weak soil:** 85 of 100, mostly the clay of the Texas Gulf coast. A real strip there needs a gravel base.
-- **Roads:** 76 of 100 have a mapped road across the strip.
-- **No FEMA map:** 47 of 100. Many rural counties have never been mapped, so this means "unknown", not "safe".
-- **Near an airport:** 41 of 100, and 31 of those airports are small private fields (ranch strips, crop
-  dusters). That's a problem for sharing the sky, but it also means flying already happens there.
-- **Wet soil:** 15. **Flood zone:** 10. **Wetlands:** 21. **Land:** all 100 are private.
+- **Clay subgrade:** 190 of 221 (AASHTO A-6 or A-7 half a meter down). A real strip on clay needs a thicker
+  gravel base. Only Colorado, Wyoming and Minnesota have many silty ("fair") sites.
+- **Roads:** 165 of 221 have a mapped road across the strip.
+- **No FEMA map:** 93 of 221. Many rural counties have never been mapped, so this means "unknown", not "safe".
+- **Near an airport:** 77 of 221, mostly small private fields (ranch strips, crop dusters). That's a problem for
+  sharing the sky, but it also means flying already happens there.
+- **Wet soil:** 48. **Flood zone:** 35. **Wetlands:** 69. **Land:** 201 private; the rest state, federal or tribal.
+- **By state:** the typical checked site has 3 problems in every state but Illinois, Kansas and Minnesota (3.5–4).
 
 The full list: [`central_us_sites.csv`](examples/central_us_sites.csv).
 

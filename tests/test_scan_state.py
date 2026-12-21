@@ -44,7 +44,7 @@ class Cover(unittest.TestCase):
 
 
 class Merge(unittest.TestCase):
-    TURBINE = np.array([-103.0]), np.array([39.0])
+    TURBINE = np.array([-103.0]), np.array([39.0]), np.array(["CO"])
 
     def test_the_flattest_site_wins_and_copies_from_overlapping_areas_go(self):
         sites = [site(-103.00, 39.03, 0.6), site(-103.00, 39.031, 0.4), site(-103.07, 39.00, 0.5)]
@@ -78,17 +78,30 @@ class Failures(unittest.TestCase):
         self.assertEqual(run.call_args.args[1], ["there"])
 
 
+class PerState(unittest.TestCase):
+    def test_each_site_gets_its_nearest_turbines_state(self):
+        turbines = np.array([-103.0, -101.0]), np.array([39.0, 39.0]), np.array(["CO", "KS"])
+        kept = ss.merge([site(-103.0, 39.05, 0.4), site(-101.0, 39.05, 0.5)], *turbines)
+        self.assertEqual([s["state"] for s in kept], ["CO", "KS"])
+
+    def test_every_state_gets_checked_even_when_another_is_flatter(self):
+        sites = [{"rank": r, "state": st} for r, st in enumerate(["TX", "TX", "TX", "KS", "TX", "KS"], 1)]
+        self.assertEqual([s["rank"] for s in ss.to_check(sites, 2)], [1, 2])
+        self.assertEqual([s["rank"] for s in ss.to_check(sites, 2, per_state=1)], [1, 2, 4])
+        self.assertEqual([s["rank"] for s in ss.to_check(sites, 0, per_state=2)], [1, 2, 4, 6])
+
+
 class Buildable(unittest.TestCase):
     @staticmethod
     def checked(rank, **bad):
-        return {"rank": rank, **ss.GOOD, **bad}
+        return {"rank": rank, **{column: min(good) for column, good in ss.GOOD.items()}, **bad}
 
     def test_fewest_problems_first_then_the_flattest_and_unchecked_sites_get_no_number(self):
-        sites = [self.checked(1, soil_strength="weak", wetlands="Riverine"), self.checked(2, soil_strength="weak"),
+        sites = [self.checked(1, soil_subgrade="poor", wetlands="Riverine"), self.checked(2, soil_subgrade="poor"),
                  self.checked(3), dict(self.checked(4), ground_check=None)]
         ss.rank_buildable(sites)
         self.assertEqual([s["build_rank"] for s in sites], [3, 2, 1, None])
-        self.assertEqual(sites[0]["problems"], "soil_strength: weak; wetlands: Riverine")
+        self.assertEqual(sites[0]["problems"], "soil_subgrade: poor; wetlands: Riverine")
         self.assertEqual(sites[2]["problems"], "")
 
     def test_no_data_counts_as_a_problem(self):

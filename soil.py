@@ -18,6 +18,10 @@ WHAT IT DOES
     soil_weak_pct        % of the strip on soil USDA rates "very limited" for unpaved roads (low strength,
                          shrink-swell, frost heave...): poor performance and high upkeep expected
     soil_strength        "firm" (at most 5% weak), "weak" or "no data"
+    soil_aashto          the engineering class (AASHTO) of the soil 50 cm down, under most of the strip
+    soil_subgrade        what that class means for a strip's base: "good" (sand and gravel, A-1 to A-3),
+                         "fair" (silt, A-4 and A-5), "poor" (clay, A-6 and A-7: soft and swelling when wet)
+                         or "no data"
   Like the ground check, it flags sites and never deletes them.
 
 LIMITS
@@ -43,8 +47,13 @@ from soil_map import FLOODS, LAKE_BEDS, short_name
 SOIL_URL = "https://SDMDataAccess.sc.egov.usda.gov/Tabular/post.rest"
 SOIL_TIMEOUT_S = 60
 QUERIES_AT_ONCE = 4              # each takes ~5 s; a few at a time is polite to a free service
-SOIL_COLUMNS = ["soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength"]
+SOIL_COLUMNS = ["soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength",
+                "soil_aashto", "soil_subgrade"]
 ROAD_RULE = "ENG - Unpaved Local Roads and Streets"      # USDA's rating closest to an unpaved airstrip
+SUBGRADE_DEPTH_CM = 50           # below the topsoil, which is stripped: where a strip's gravel base would sit
+# AASHTO's own rating of each group as a subgrade is "excellent to good" for A-1 to A-3 and "fair to poor"
+# for A-4 to A-7; splitting the second into silt (fair) and clay (poor) is our reading of the usual advice.
+SUBGRADE = {"A-1": "good", "A-2": "good", "A-3": "good", "A-4": "fair", "A-5": "fair", "A-6": "poor", "A-7": "poor"}
 
 # Ponding is judged like flooding (see soil_map.py): only if it happens in at least 5% of years.
 PONDS_PCT = 50                   # a soil counts as ponding if at least this % of it ponds that often
@@ -60,7 +69,11 @@ SELECT s.area, mu.muname AS name, ma.drclassdcd AS drainage, ma.flodfreqdcd AS f
           AND m.pondfreqcl IN ('Occasional', 'Frequent', 'Very frequent'))) AS ponding_pct,
        (SELECT SUM(CASE WHEN ci.interphrc = 'Very limited' THEN c.comppct_r ELSE 0 END)
         FROM component c JOIN cointerp ci ON ci.cokey = c.cokey
-        WHERE c.mukey = s.mukey AND ci.mrulename = '{road_rule}' AND ci.ruledepth = 0) AS weak_pct
+        WHERE c.mukey = s.mukey AND ci.mrulename = '{road_rule}' AND ci.ruledepth = 0) AS weak_pct,
+       (SELECT TOP 1 ca.aashtocl FROM component c JOIN chorizon h ON h.cokey = c.cokey
+        JOIN chaashto ca ON ca.chkey = h.chkey
+        WHERE c.mukey = s.mukey AND h.hzdept_r <= {depth} AND h.hzdepb_r > {depth} AND ca.rvindicator = 'Yes'
+        ORDER BY c.comppct_r DESC) AS aashto
 FROM (SELECT p.mukey, SUM(p.mupolygongeo.STIntersection(strip.shape).STArea()) AS area
       FROM mupolygon p, (SELECT geometry::STGeomFromText('{strip}', 4326) AS shape) strip
       WHERE p.mupolygongeo.STIntersects(strip.shape) = 1
@@ -81,7 +94,7 @@ def strip_outline(x, y, angle_deg, length_m, to_lonlat):
 def download_soils(outline):
     """The soils under one strip, biggest first: [{"area", "name", "drainage", "flooding", ...}, ...]."""
     import requests
-    body = {"format": "JSON+COLUMNNAME", "query": QUERY.format(strip=outline, road_rule=ROAD_RULE)}
+    body = {"format": "JSON+COLUMNNAME", "query": QUERY.format(strip=outline, road_rule=ROAD_RULE, depth=SUBGRADE_DEPTH_CM)}
     r = requests.post(SOIL_URL, json=body, timeout=SOIL_TIMEOUT_S)
     r.raise_for_status()
     table = r.json().get("Table", [])         # the first row holds the column names; no soils, no table
@@ -117,7 +130,7 @@ def summarize(soils):
     """The SOIL_COLUMNS for one strip, from the soils under it."""
     total = sum(float(s["area"]) for s in soils)
     if not total:
-        return dict(zip(SOIL_COLUMNS, [None, None, None, "no data", None, "no data"]))
+        return dict(zip(SOIL_COLUMNS, [None, None, None, "no data", None, "no data", None, "no data"]))
 
     def share_pct(test):
         return round(100 * sum(float(s["area"]) for s in soils if test(s)) / total)
@@ -127,7 +140,20 @@ def summarize(soils):
     weak = round(sum(float(s["area"]) * float(s["weak_pct"]) / 100 for s in rated) / total * 100) if rated else None
     return {"soil_main": short_name(soils[0]["name"]), "soil_wet_pct": wet, "soil_unsurveyed_pct": unsurveyed,
             "soil_check": verdict(wet, unsurveyed), "soil_weak_pct": weak,
-            "soil_strength": "no data" if weak is None else "firm" if weak <= FLAG_PCT else "weak"}
+            "soil_strength": "no data" if weak is None else "firm" if weak <= FLAG_PCT else "weak",
+            **subgrade(soils)}
+
+
+def subgrade(soils):
+    """The AASHTO class covering most of the strip (the dominant soil of each map unit) and what it means."""
+    area = {}
+    for s in soils:
+        if s.get("aashto"):
+            area[s["aashto"]] = area.get(s["aashto"], 0) + float(s["area"])
+    if not area:
+        return {"soil_aashto": None, "soil_subgrade": "no data"}
+    main = max(area, key=area.get)
+    return {"soil_aashto": main, "soil_subgrade": SUBGRADE.get(main[:3], "no data")}     # "A-7-6" -> "A-7"
 
 
 def verdict(wet_pct, unsurveyed_pct):

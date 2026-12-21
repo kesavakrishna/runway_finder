@@ -75,6 +75,16 @@ class App(unittest.TestCase):
         self.assertEqual(set(table["airspace_check"]), {"clear"})
         self.assertEqual(set(table["flood_check"]), {"not mapped"})
 
+    def test_the_scans_tab_hides_sites_with_a_chosen_problem(self):
+        table = next(d.value for d in self.app.dataframe if "build_rank" in d.value)
+        self.assertTrue(table["build_rank"].notna().all())              # only checked sites by default
+        self.assertTrue(table["problems"].str.contains("road_check:").any())
+        hide = next(m for m in self.app.multiselect if m.label == "Hide sites with these problems")
+        hide.set_value(["road_check"]).run()
+        table = next(d.value for d in self.app.dataframe if "build_rank" in d.value)
+        self.assertFalse(table["problems"].str.contains("road_check:").any())
+        self.assertGreater(len(table), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

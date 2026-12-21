@@ -13,10 +13,11 @@ sys.path.insert(0, ROOT)
 import soil  # noqa: E402
 
 
-def a_soil(area, name="Weld silt loam", drainage="Well drained", flooding="None", ponding_pct="0", weak_pct="0"):
+def a_soil(area, name="Weld silt loam", drainage="Well drained", flooding="None", ponding_pct="0", weak_pct="0",
+           aashto="A-4"):
     """One row as USDA sends it: every value is text, and missing ones are None."""
     return {"area": str(area), "name": name, "drainage": drainage, "flooding": flooding,
-            "ponding_pct": ponding_pct, "weak_pct": weak_pct}
+            "ponding_pct": ponding_pct, "weak_pct": weak_pct, "aashto": aashto}
 
 
 CREEK_BED = {"name": "Sandy alluvial land", "drainage": "Well drained", "flooding": "Frequent"}
@@ -56,6 +57,21 @@ class SoilStrength(unittest.TestCase):
 
     def test_soil_nobody_rated_is_no_data_not_firm(self):
         self.assertEqual(self.strength(a_soil(100, weak_pct=None)), ("no data", None))
+
+
+class Subgrade(unittest.TestCase):
+    def subgrade(self, *soils):
+        s = soil.summarize(list(soils))
+        return s["soil_aashto"], s["soil_subgrade"]
+
+    def test_the_class_under_most_of_the_strip_wins_even_split_over_several_soils(self):
+        clay = [a_soil(30, aashto="A-7-6"), a_soil(30, aashto="A-7-6")]
+        self.assertEqual(self.subgrade(a_soil(40, aashto="A-2-4"), *clay), ("A-7-6", "poor"))
+        self.assertEqual(self.subgrade(a_soil(70, aashto="A-2-4"), *clay[:1]), ("A-2-4", "good"))
+
+    def test_silt_is_fair_and_unrated_soil_is_no_data(self):
+        self.assertEqual(self.subgrade(a_soil(100, aashto="A-4")), ("A-4", "fair"))
+        self.assertEqual(self.subgrade(a_soil(100, aashto=None)), (None, "no data"))
 
 
 if __name__ == "__main__":

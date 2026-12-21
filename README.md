@@ -33,7 +33,7 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
 | `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods (REQ-012). |
 | `obstacles.py` | Obstacles besides turbines for the approach check: power lines from OpenStreetMap and every tower, mast and stack in the FAA's Digital Obstacle File (REQ-013). |
-| `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, a "wet" flag if more than 5% of it floods or ponds, and a "weak" flag if more than 5% is rated very limited for unpaved roads. Satellite land cover can't see either. |
+| `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, a "wet" flag if more than 5% of it floods or ponds, a "weak" flag if more than 5% is rated very limited for unpaved roads, and the engineering (AASHTO) class 50 cm down: sand and gravel make a good base, silt fair, clay poor. Satellite land cover can't see any of these. |
 | `roads.py` | A third look at every site: does a road mapped on OpenStreetMap cross the strip? Satellite land cover misses most gravel roads. |
 | `land.py` | Who manages the land under each strip, from USGS's PAD-US: state, federal, tribal... or private if it isn't listed. |
 | `airspace.py` | Is the strip within 8 km of an airport, or under airspace that reaches the ground? From the FAA's public airspace data. |
@@ -77,8 +77,9 @@ Opens in the browser (usually http://localhost:8501). **Screen**: move the setti
 re-runs in about a second, with the map, the sites, the requirements check (drag the turbine clearance
 below 1,000 m and REQ-005 turns red), and any site's aerial photo with the runway drawn on. **Ask**: ask the project a question; the agent answers from tools and
 the checks run on its answer. **Review**: flag a wrong sentence in the site report, see whether a check
-catches it, and approve or reject proposed lessons. **Validation**: the before/after scores. Run
-`run_all.py` once first; the Ask and Review tabs need the LLM key.
+catches it, and approve or reject proposed lessons. **Validation**: the before/after scores. **Scans**: the
+whole-state scans, on a map and in a table, filtered by state or by problem ("hide every site a road crosses"),
+with every check of any one site. Run `run_all.py` once first; the Ask and Review tabs need the LLM key.
 
 ## Run everything with one command
 
@@ -292,7 +293,11 @@ Three more things the screen used to ignore:
   the old 15 sites changed: three had a transmission line in the approach, one an FAA-listed obstacle, and two
   lost their place to new sites within 5 km of them.
 - **Soil strength.** 13 of the 15 strips are "firm"; rank 3 (6% weak) and rank 15 (91%, almost all on soil USDA
-  rates very limited for unpaved roads) are "weak".
+  rates very limited for unpaved roads) are "weak". A second measure looks 50 cm down, below the topsoil, at the
+  soil's engineering class (AASHTO): 14 of the 15 are on clay there (A-6 or A-7), a "poor" base that softens
+  and swells when wet; only rank 2 is on silt ("fair"). That's the clay layer these plains soils have under the
+  topsoil, and it means any strip here needs a thick gravel base. How thick depends on the aircraft's wheel
+  loads, which this project doesn't have.
 - **Who manages the land.** 13 are private; ranks 6 and 8 are on Colorado State Land Board trust land, which
   means one landlord to ask instead of several farmers.
 

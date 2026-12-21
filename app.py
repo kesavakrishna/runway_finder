@@ -8,6 +8,7 @@ Run:
   Ask         ask the project a question; the agent answers from tools, and the checks run on its answer
   Review      flag a wrong sentence in the site report, see whether a check catches it, approve lessons
   Validation  how the screen did against real runways and bare-earth heights, before and after the fix
+  Scans       the whole-state scans (scan_state.py): filter by state or problem, see any site's checks
 
 The sidebar picks the place. Screening a new one downloads its maps (under a minute); its site report and
 validation appear once run_all.py --place has made them.
@@ -15,6 +16,9 @@ validation appear once run_all.py --place has made them.
 The app computes nothing itself: it reads through project_data.py (the data layer) or calls the
 project's own code. The Ask and Review tabs need the LLM (NVIDIA_API_KEY); the rest works offline.
 """
+
+import glob
+import os
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -34,6 +38,7 @@ import land
 import roads
 import soil
 import water
+import scan_state
 import windrunner_strip_finder as w
 
 # The sliders: setting -> (label, lowest, highest, step). A float step makes a decimal slider.
@@ -51,7 +56,7 @@ SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct
                 "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct", "flood_soil_pct",
                 "obstacle_penetrations"]
 CHECK_COLUMNS = ["ground_check", "earthwork_m3", "soil_check", "soil_wet_pct", "soil_main", "soil_strength",
-                 "road_check", "roads_crossing", "land_check", "airspace_check", "flood_check", "wetlands"]
+                 "soil_subgrade", "road_check", "roads_crossing", "land_check", "airspace_check", "flood_check", "wetlands"]
 STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
 
 
@@ -292,13 +297,50 @@ def limon_validation(numbers):
                    f"before the fix, {held['after_accepted_terrain_only']} after (terrain only).")
 
 
+# ============================================================================= SCANS
+SCAN_SAMPLE = os.path.join("examples", "central_us_sites.csv")
+SCAN_COLUMNS = ["build_rank", "rank", "state", "problems", "mean_slope_pct", "nearest_turbine_m", "lat", "lon"]
+
+
+def scans_tab():
+    files = sorted(glob.glob(os.path.join(scan_state.OUT_DIR, "*_sites.csv"))) or [SCAN_SAMPLE]
+    path = st.selectbox("Scan", files, format_func=os.path.basename)
+    sites = pd.read_csv(path)
+    if "build_rank" not in sites:
+        st.info("This scan was made before the checks ranked its sites; run scan_state.py again to rank them.")
+        return
+    shown = scan_filters(sites)
+    st.caption(f"{len(shown)} of {len(sites)} sites. Checked sites are numbered by how few problems the "
+               "checks found (build_rank); the rest are in flatness order (rank).")
+    st.map(shown, latitude="lat", longitude="lon", size=300)
+    shown = shown.sort_values(["build_rank", "rank"])           # unchecked sites (no build_rank) last
+    st.dataframe(shown[[c for c in SCAN_COLUMNS if c in shown]], hide_index=True)
+    pick = st.selectbox("Every check of one site (by rank)", shown["rank"])
+    if pick is not None:
+        site = shown[shown["rank"] == pick].iloc[0].dropna()
+        st.dataframe(site.astype(str).rename("value"))
+
+
+def scan_filters(sites):
+    """The sites the filters keep: chosen states, checked only, and without the chosen problems."""
+    if "state" in sites:
+        states = st.multiselect("States", sorted(sites["state"].unique()))
+        sites = sites[sites["state"].isin(states)] if states else sites
+    if st.checkbox("Only the checked sites", value=True):
+        sites = sites[sites["build_rank"].notna()]
+    hide = st.multiselect("Hide sites with these problems", list(scan_state.GOOD))
+    for column in hide:
+        sites = sites[~sites["problems"].fillna("").str.contains(column + ":")]
+    return sites
+
+
 def main():
     st.set_page_config(page_title="WindRunner airstrip screen", layout="wide")
     place_sidebar()
     st.title("WindRunner airstrip screen")
     st.caption(f"The area around {place.NAME}")
-    tabs = st.tabs(["Screen", "Ask", "Review", "Validation"])
-    for tab, show in zip(tabs, [screen_tab, ask_tab, review_tab, validation_tab]):
+    tabs = st.tabs(["Screen", "Ask", "Review", "Validation", "Scans"])
+    for tab, show in zip(tabs, [screen_tab, ask_tab, review_tab, validation_tab, scans_tab]):
         with tab:
             try:
                 show()

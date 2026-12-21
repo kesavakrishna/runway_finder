@@ -71,6 +71,8 @@ soil_check            "wet" if more than 5% of the strip floods or ponds, "unsur
                       unrated, otherwise "dry" (a wet site is a serious concern, however flat it is)
 soil_weak_pct         % of the strip on soil USDA rates "very limited" for unpaved roads (low strength etc.)
 soil_strength         "weak" if more than 5% is, else "firm" (a first screen, not a bearing test)
+soil_aashto           engineering class (AASHTO) of the soil 50 cm down under most of the strip, e.g. "A-6"
+soil_subgrade         "good" (sand, gravel), "fair" (silt) or "poor" (clay) as the base under a strip
 roads_crossing        kinds of mapped road crossing the strip, in OpenStreetMap's words (track, primary, ...)
 road_check            "road crosses" if a road on OpenStreetMap crosses the strip, else "no mapped road"
                       (farm tracks are often unmapped, so that doesn't promise there's no road)
@@ -192,7 +194,8 @@ def ranking_facts(df):
 
 
 # The verdict columns, in the words site_checks uses for them.
-VERDICTS = {"ground_check": "ground", "soil_check": "soil", "soil_strength": "soil strength", "road_check": "road",
+VERDICTS = {"ground_check": "ground", "soil_check": "soil", "soil_strength": "soil strength",
+            "soil_subgrade": "subgrade", "road_check": "road",
             "land_check": "land", "airspace_check": "airspace", "flood_check": "FEMA flood", "wetlands": "wetlands"}
 
 
@@ -226,6 +229,8 @@ def check_facts(df):
         facts.append(f"- sites that pass BOTH checks (flat and dry): {group(good)}.")
     if "soil_strength" in df.columns:
         facts.append(f"- sites on weak soil (very limited for unpaved roads): {group(df[df['soil_strength'] == 'weak'])}.")
+    if "soil_subgrade" in df.columns:
+        facts.append(f"- sites on a clay subgrade (poor base): {group(df[df['soil_subgrade'] == 'poor'])}.")
     if "road_check" in df.columns:
         facts.append(f"- sites with a mapped road across the strip: {group(df[df['road_check'] == 'road crosses'])}.")
     if "land_check" in df.columns:
@@ -257,7 +262,7 @@ def build_messages(df, settings, notes, section=SECTIONS[0], checked_claims=""):
             "elevation_m", "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct",
             "ground_p95_slope_pct", "ground_earthwork_m3",
             "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check",
-            "soil_weak_pct", "soil_strength", "roads_crossing", "road_check", "land_managers", "land_check",
+            "soil_weak_pct", "soil_strength", "soil_aashto", "soil_subgrade", "roads_crossing", "road_check", "land_managers", "land_check",
             "airspace_notes", "airspace_check", "flood_check", "wetlands", "lat", "lon"]
     # lat/lon rounded to 5 decimals (about 1 m): precise enough, with fewer digits to copy wrongly.
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)

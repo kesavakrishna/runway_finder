@@ -4,6 +4,7 @@ Scan a whole state for airstrip sites, instead of one area at a time.
   python scan_state.py CO          # two-letter state code
   python scan_state.py CO --check 40
   python scan_state.py CO KS TX    # several states as one region, with one list and one map
+  python scan_state.py CO KS TX --per-state 20     # also check the best 20 of each state, not just the flattest
 
 WHY IT'S FAST ENOUGH
   A site must be within 10 km of a wind turbine, so most of a state never needs downloading. The scan lays
@@ -49,17 +50,20 @@ EDGE_KM = w.MAX_DIST_TO_TURBINE_M / 1000 + 1.5      # a turbine's surroundings, 
 CORE_W_KM = place.BOX_WIDTH_KM - 2 * EDGE_KM        # turbines inside this middle part have all of that on the map
 CORE_H_KM = place.BOX_HEIGHT_KM - 2 * EDGE_KM
 CHECK_COLUMNS = ["ground_p95_slope_pct", "ground_earthwork_m3", "ground_check", "soil_main", "soil_wet_pct",
-                 "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength", "roads_crossing", "road_check",
-                 "land_managers", "land_check", "airspace_notes", "airspace_check", "flood_check", "wetlands"]
+                 "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength", "soil_aashto", "soil_subgrade",
+                 "roads_crossing", "road_check", "land_managers", "land_check", "airspace_notes", "airspace_check",
+                 "flood_check", "wetlands"]
 # What each check says when it found nothing wrong. Anything else, "no data" too, counts as a problem:
-# a site nobody could check isn't as ready as one that passed.
-GOOD = {"ground_check": "flat", "soil_check": "dry", "soil_strength": "firm", "road_check": "no mapped road",
-        "airspace_check": "clear", "flood_check": "outside", "wetlands": "none mapped"}
+# a site nobody could check isn't as ready as one that passed. Soil strength is judged by the subgrade
+# (clay is the problem), not by the unpaved-road rating, which flags most soils and tells them apart less.
+GOOD = {"ground_check": {"flat"}, "soil_check": {"dry"}, "soil_subgrade": {"good", "fair"},
+        "road_check": {"no mapped road"}, "airspace_check": {"clear"}, "flood_check": {"outside"},
+        "wetlands": {"none mapped"}}
 
 
 # ============================================================================= WHICH AREAS TO LOAD
 def state_turbines(states):
-    """Longitude and latitude of every turbine in the states (a list of codes), from the USGS CSV."""
+    """Longitude, latitude and state of every turbine in the states (a list of codes), from the USGS CSV."""
     import pandas as pd
     files = sorted(glob.glob("uswtdb*.csv"))
     if not files:
@@ -69,7 +73,7 @@ def state_turbines(states):
     if missing:
         raise SystemExit(f"No wind turbines in {', '.join(missing)}; use two-letter state codes, like CO.")
     df = df[df["t_state"].isin(states)]
-    return df["xlong"].to_numpy(float), df["ylat"].to_numpy(float)
+    return df["xlong"].to_numpy(float), df["ylat"].to_numpy(float), df["t_state"].to_numpy(str)
 
 
 def cover(lon, lat):
@@ -172,27 +176,37 @@ def km_between(lon, lat, lons, lats):
     return Geod(ellps="WGS84").inv(np.full(len(lons), lon), np.full(len(lons), lat), lons, lats)[2] / 1000
 
 
-def merge(sites, lon, lat, min_km=w.MIN_SEPARATION_M / 1000):
+def merge(sites, lon, lat, state, min_km=w.MIN_SEPARATION_M / 1000):
     """
     One list, flattest first, at least min_km apart (the areas overlap, so many sites come up twice).
-    lon and lat are the state's turbines: sites near only a neighboring state's turbines are dropped.
+    lon, lat and state are the region's turbines: sites near only a neighboring state's turbines are dropped,
+    and each site gets the state of its nearest turbine.
     """
     kept = []
     for s in sorted(sites, key=lambda s: s["mean_slope_pct"]):
         if kept and km_between(s["lon"], s["lat"], [k["lon"] for k in kept], [k["lat"] for k in kept]).min() < min_km:
             continue
         # Measured again, exactly: an area's map is made of 30 m squares and can miss a turbine just outside it.
-        nearest_m = round(km_between(s["lon"], s["lat"], lon, lat).min() * 1000)
+        km = km_between(s["lon"], s["lat"], lon, lat)
+        nearest_m = round(km.min() * 1000)
         if not w.MIN_TURBINE_CLEARANCE_M <= nearest_m <= w.MAX_DIST_TO_TURBINE_M:
             continue
-        kept.append({**s, "rank": len(kept) + 1, "nearest_turbine_m": nearest_m})
+        kept.append({**s, "rank": len(kept) + 1, "state": state[km.argmin()], "nearest_turbine_m": nearest_m})
     return kept
 
 
-def check_best(sites, how_many):
-    """Add all the checks to the first how_many sites. Returns the failures."""
+def to_check(sites, how_many, per_state=0):
+    """The flattest how_many sites, plus the flattest per_state of each state, so every state is compared."""
+    chosen = sites[:how_many]
+    for st in dict.fromkeys(s["state"] for s in sites):
+        chosen += [s for s in sites if s["state"] == st][:per_state]
+    return list({s["rank"]: s for s in chosen}.values())          # each site once
+
+
+def check_best(sites, how_many, per_state=0):
+    """Add all the checks to the sites to_check picks. Returns the failures."""
     by_area = {}
-    for s in sites[:how_many]:
+    for s in to_check(sites, how_many, per_state):
         by_area.setdefault((s["area_lat"], s["area_lon"]), []).append(s)
     done, failed = run_areas(check_area, list(by_area.items()))
     found = {rank: columns for result in done.values() for rank, columns in result.items()}
@@ -203,7 +217,7 @@ def check_best(sites, how_many):
 
 def problems(site):
     """What the checks found wrong with a checked site, e.g. ["soil_strength: weak", "road_check: road crosses"]."""
-    return [f"{column}: {site[column]}" for column, good in GOOD.items() if site[column] != good]
+    return [f"{column}: {site[column]}" for column, good in GOOD.items() if site[column] not in good]
 
 
 def rank_buildable(sites):
@@ -253,17 +267,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("states", type=str.upper, nargs="+", help="two-letter state codes, like CO KS")
     ap.add_argument("--check", type=int, default=SITES_CHECKED, help="how many of the best sites to check")
+    ap.add_argument("--per-state", type=int, default=0, help="also check this many of the best in each state")
     args = ap.parse_args()
     region = "-".join(args.states)
-    lon, lat = state_turbines(args.states)
+    lon, lat, state = state_turbines(args.states)
     centers = cover(lon, lat)
     print(f"{region}: {len(lon):,} turbines, covered by {len(centers)} areas")
     done, failed = scan(centers)
-    sites = merge([s for found, _ in done.values() for s in found], lon, lat)
+    sites = merge([s for found, _ in done.values() for s in found], lon, lat, state)
     if not sites:
         raise SystemExit("No site passed every rule." if not failed else f"Nothing to save; failures: {failed}")
-    print(f"{len(sites)} sites. Checking the best {min(args.check, len(sites))} ...")
-    unchecked = check_best(sites, args.check)
+    print(f"{len(sites)} sites. Checking {len(to_check(sites, args.check, args.per_state))} of them ...")
+    unchecked = check_best(sites, args.check, args.per_state)
     rank_buildable(sites)
 
     os.makedirs(OUT_DIR, exist_ok=True)

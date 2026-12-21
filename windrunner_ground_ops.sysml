@@ -49,6 +49,7 @@ package WindRunnerGroundOps {
         attribute lengthM : ScalarValues::Real;
         attribute slopeRatio : ScalarValues::Real;
         attribute turbinePenetrations : ScalarValues::Integer;
+        attribute obstaclePenetrations : ScalarValues::Integer;     // power lines and FAA-listed obstacles
     }
 
     // A candidate location. "part strip : Airstrip" means every Site CONTAINS one Airstrip, called
@@ -126,6 +127,14 @@ package WindRunnerGroundOps {
         require constraint { approach.turbinePenetrations == 0 }
     }
 
+    // Added with obstacles.py: a power line in the approach is as dangerous as a turbine. Power lines come
+    // from OpenStreetMap (heights mostly assumed), towers and masts from the FAA. Reported as obstacle_penetrations.
+    requirement def <'REQ-013'> ClearApproachObstacles {
+        doc /* No power line, and no obstacle in the FAA Digital Obstacle File, shall penetrate the approach surface extending 3,048 m beyond each end of the airstrip at a 34:1 slope, or stand within 76 m of the runway centerline. */
+        subject approach : ApproachSurface;
+        require constraint { approach.obstaclePenetrations == 0 }
+    }
+
     // REQ-005 and REQ-006 constrain the same attribute from both sides: at least 1,000 m from the
     // nearest turbine, and at most 10,000 m. Together they become the screen's 1-10 km band.
     requirement def <'REQ-005'> TurbineClearance {
@@ -167,6 +176,7 @@ package WindRunnerGroundOps {
     requirement roughAreaAllowance : RoughAreaAllowance;
     requirement windCoverage : WindCoverage;
     requirement floodSoilLimit : FloodSoilLimit;
+    requirement clearApproachObstacles : ClearApproachObstacles;
 
     // Traceability: each line below names the part RESPONSIBLE for meeting a requirement. The strip
     // meets the length and grade rules, the approach meets the clear-approach rule, and the site as a
@@ -182,4 +192,5 @@ package WindRunnerGroundOps {
     satisfy roughAreaAllowance by candidateSite.strip;
     satisfy windCoverage by candidateSite.strip;
     satisfy floodSoilLimit by candidateSite.strip;
+    satisfy clearApproachObstacles by candidateSite.approach;
 }

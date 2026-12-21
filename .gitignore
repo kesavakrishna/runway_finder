@@ -15,6 +15,7 @@ uswtdbCSV.zip
 layers_cache.npz
 soil_map.npz
 osm_roads.json
+osm_power_lines.json
 
 # Maps and results of places other than Limon (run_all.py --place)
 /places/

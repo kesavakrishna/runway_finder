@@ -22,18 +22,20 @@ the real world; an LLM layer reads every result through one data layer; decision
 
 | File | What it does |
 |---|---|
-| `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check, top distinct sites. |
+| `windrunner_strip_finder.py` | The GIS analysis. Elevation + land cover (Planetary Computer), turbines (USGS CSV), slope screen, sliding runway search, Part 77-style approach check (turbines, power lines, FAA-listed towers), top distinct sites. |
 | `site_report.py` | The LLM writes an engineer-facing report from the results table. A number check flags any number in the report that isn't in the data. |
 | `group_claims.py` | Checks what the LLM says about the sites: a count that doesn't match ("six sites", then three ranks), a claim about every site that isn't true ("all sites passed the dry check"), and the wrong verdict for one site ("rank 7 is rough" when it's flat). Used by the site report, the Ask agent, the feedback loop and the evals. |
 | `agent_tuner.py` | An agent proposes settings, the harness runs the real analysis, the agent reads the results and iterates, then picks the best trial. Guardrails keep every setting within what the requirements allow (read from the system model), every trial is logged, and the digital thread checks the final pick against every requirement. |
-| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 12 siting requirements, a few written badly on purpose. |
+| `requirements.json` | Stands in for a requirements-tool export (e.g. Jama): 13 siting requirements, a few written badly on purpose. |
 | `windrunner_ground_ops.sysml` | Stands in for the system model (e.g. Genesys): a simplified SysML v2-style model with parts, requirement constraints and satisfy links. One threshold deliberately disagrees with the requirement text, and two requirements aren't modeled yet. |
 | `digital_thread.py` | Ties it together: requirement quality checks, model-vs-text checks, screen settings derived from the model, verification of every site, test-case generation, and a traceability matrix. |
 | `surrogate_model.py` | Machine learning on simulation data: runs the screen ~150 times across a Latin-hypercube design, trains and cross-validates a model that predicts the site count from the settings, ranks which settings matter, and checks a strip-length trade study against the real screen. |
 | `ground_check.py` | A second opinion on every site the screen picks: re-measures the ground under it with USGS bare-earth elevation (10 m) and flags it "rough" if it's rougher than a typical real runway. It flags; it never deletes. |
 | `soil_map.py` | The soil layer the screen searches with: which 30 m squares flood, from USDA's national soil map. A runway fits only if at most 5% of it is on soil that floods (REQ-012). |
-| `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, and a "wet" flag if more than 5% of it floods or ponds. Satellite land cover can't see that. |
+| `obstacles.py` | Obstacles besides turbines for the approach check: power lines from OpenStreetMap and every tower, mast and stack in the FAA's Digital Obstacle File (REQ-013). |
+| `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, a "wet" flag if more than 5% of it floods or ponds, and a "weak" flag if more than 5% is rated very limited for unpaved roads. Satellite land cover can't see either. |
 | `roads.py` | A third look at every site: does a road mapped on OpenStreetMap cross the strip? Satellite land cover misses most gravel roads. |
+| `land.py` | Who manages the land under each strip, from USGS's PAD-US: state, federal, tribal... or private if it isn't listed. |
 | `photo_check.py` | Experimental, not part of the pipeline: an image model reads close-up aerial photos of each strip for roads, fences, gullies and buildings. Its score is below. |
 | `place.py` | Where the screen looks: Limon by default, or any town or coordinates in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
 | `scan_state.py` | Runs the screen over every wind farm in a state and ranks all the sites in one list. |
@@ -112,7 +114,7 @@ sites turn up again in the same spots, but the best of them ranks only 88th in t
    Downloads data once (cached in `layers_cache.npz`), writes `windrunner_candidates.png`, `windrunner_candidates.csv`, `run_settings.json`.
    Then `python ground_check.py` adds a bare-earth "flat / rough" check of each site to the CSV.
    Then `python soil.py` adds a "dry / wet" check from the USDA soil survey.
-   Then `python roads.py` adds a "road crosses" check from OpenStreetMap.
+   Then `python roads.py` adds a "road crosses" check from OpenStreetMap, and `python land.py` says who manages the land.
    **Another place:** `python run_all.py --place "Sweetwater, TX"` (or `"32.47,-100.41"`) screens a Limon-sized area around
    any place in the lower 48 states, with the nearest airport's winds, and saves to `places/`. The site report, digital thread,
    Ask agent and app work there too; the agent tuner and surrogate model run for Limon only. The app's sidebar picks the place.
@@ -221,7 +223,9 @@ The 5% limit is now a requirement (REQ-012): the system model sets it, and the d
 site. If the soil map can't be downloaded, REQ-012 shows NO DATA instead of a pass.
 
 The second check still matters. The search's map can't say how often ground ponds, and one Sweetwater site turned
-out to be 27% on clay that does. Neither source measures how much weight the ground can carry.
+out to be 27% on clay that does. Neither measures how much weight the ground can carry, but USDA rates each soil
+for unpaved roads (low strength, shrink-swell, frost heave), and `soil.py` flags a strip as "weak" when more than
+5% of it is "very limited". That rating is written for cars and trucks, so it's a first screen, not a bearing test.
 
 ## Roads and aerial photos
 

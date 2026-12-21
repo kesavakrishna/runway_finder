@@ -45,6 +45,9 @@
      "source": "Validation against real runways (validate.py): a strict every-point rule rejected most real strips", "type": "performance"},
     {"id": "REQ-012", "name": "Flood-prone soil",
      "text": "No more than 5% of the airstrip's area shall lie on soil that the USDA soil survey rates as flooding occasionally or more often.",
-     "source": "Site preparation: flat ground is often a river bottom, and a site that floods can't be relied on", "type": "performance"}
+     "source": "Site preparation: flat ground is often a river bottom, and a site that floods can't be relied on", "type": "performance"},
+    {"id": "REQ-013", "name": "Clear approach: other obstacles",
+     "text": "No power line, and no obstacle in the FAA Digital Obstacle File, shall penetrate the approach surface extending 3,048 m beyond each end of the airstrip at a 34:1 slope, or stand within 76 m of the runway centerline.",
+     "source": "Airspace (simplified FAA Part 77-style surface): REQ-004 covers only wind turbines", "type": "safety"}
   ]
 }

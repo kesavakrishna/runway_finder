@@ -13,7 +13,7 @@ WHAT IT DOES
   1. cover()    picks the areas from the turbine database (nothing is downloaded yet)
   2. scan_area  runs the normal screen (windrunner_strip_finder.py) on each area
   3. merge()    puts the sites in one list, flattest first, at least 5 km apart
-  4. the ground check and the soil check on the best ones (--check, 40 by default)
+  4. the ground, soil, road and land checks on the best ones (--check, 40 by default)
 Maps are cached in places/, so a second run takes a few minutes, and a stopped run carries on where it was.
 
 Outputs: scans/<state>_sites.csv and scans/<state>_sites.png
@@ -46,7 +46,8 @@ EDGE_KM = w.MAX_DIST_TO_TURBINE_M / 1000 + 1.5      # a turbine's surroundings, 
 CORE_W_KM = place.BOX_WIDTH_KM - 2 * EDGE_KM        # turbines inside this middle part have all of that on the map
 CORE_H_KM = place.BOX_HEIGHT_KM - 2 * EDGE_KM
 CHECK_COLUMNS = ["ground_p95_slope_pct", "ground_earthwork_m3", "ground_check", "soil_main", "soil_wet_pct",
-                 "soil_unsurveyed_pct", "soil_check"]
+                 "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength", "roads_crossing", "road_check",
+                 "land_managers", "land_check"]
 
 
 # ============================================================================= WHICH AREAS TO LOAD
@@ -97,22 +98,24 @@ def scan_area(center):
     for s in sites:
         s["lon"], s["lat"] = to_lonlat.transform(s["x"], s["y"])
         s["area_lat"], s["area_lon"] = center
-    return sites, [name for name in ("wet", "winds") if prep[name] is None]
+    return sites, [name for name in ("wet", "winds", "obstacles") if prep[name] is None]
 
 
 def check_area(job):
-    """The ground check and soil check of one area's chosen sites: {rank: the CHECK_COLUMNS}."""
+    """The ground, soil, road and land checks of one area's chosen sites: {rank: the CHECK_COLUMNS}."""
     import ground_check as gc
+    import land
+    import roads
     import soil
     from pyproj import Transformer
     center, sites = job
     place.use(center)
     to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     result = {}
-    for s, soils in zip(sites, soil.check_sites(sites)):
+    for s, soils, road, owner in zip(sites, soil.check_sites(sites), roads.check_sites(sites), land.check_sites(sites)):
         m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
         ground = {"ground_p95_slope_pct": m["p95_slope_pct"], "ground_earthwork_m3": m["earthwork_m3"]} if m else {}
-        result[s["rank"]] = {**ground, "ground_check": gc.verdict(m), **soils}
+        result[s["rank"]] = {**ground, "ground_check": gc.verdict(m), **soils, **road, **owner}
     return result
 
 

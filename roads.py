@@ -26,6 +26,7 @@ Run:
 
 import json
 import os
+import time
 
 import numpy as np
 
@@ -36,6 +37,8 @@ from ground_check import CANDIDATES
 OVERPASS_URLS = ("https://overpass-api.de/api/interpreter",
                  "https://overpass.private.coffee/api/interpreter")     # a mirror, for when the first is busy
 OVERPASS_TIMEOUT_S = 120
+OVERPASS_ROUNDS = 3
+OVERPASS_WAIT_S = 20           # the free servers ask busy users to back off
 CACHE_FILE = "osm_roads.json"
 STEP_M = 5                     # points along each road this far apart, so a crossing between two far corners counts
 NOT_BUILT = {"proposed", "construction", "abandoned", "razed"}      # mapped, but not a road on the ground
@@ -43,21 +46,33 @@ ROAD_COLUMNS = ["roads_crossing", "road_check"]
 
 
 # ============================================================================= THE MAP'S ROADS
+def overpass(query, wait_s=OVERPASS_WAIT_S):
+    """
+    The elements an Overpass query returns. A busy server can send an error page with an "OK" status, so
+    only real JSON counts. Each round tries every server, then waits longer before the next.
+    """
+    import requests
+    for attempt in range(OVERPASS_ROUNDS):
+        for url in OVERPASS_URLS:
+            try:
+                r = requests.post(url, data={"data": query}, timeout=OVERPASS_TIMEOUT_S,
+                                  headers={"User-Agent": "runway-finder"})
+                if r.ok and r.headers.get("content-type", "").startswith("application/json"):
+                    return r.json()["elements"]
+            except requests.RequestException:
+                pass                    # this server is down: try the next one
+        time.sleep(wait_s * (attempt + 1))
+    raise requests.ConnectionError(f"no Overpass server answered after {OVERPASS_ROUNDS} rounds")
+
+
 def download_roads():
     """Every road in the place's area, as [{"kind": "track", "lon": [...], "lat": [...]}, ...], cached."""
     path = place.path(CACHE_FILE)
     if not os.path.exists(path):
-        import requests
         west, south, east, north = place.BBOX
-        query = f'[out:json][timeout:90];way["highway"]({south},{west},{north},{east});out geom;'
-        for url in OVERPASS_URLS:
-            r = requests.post(url, data={"data": query}, timeout=OVERPASS_TIMEOUT_S,
-                              headers={"User-Agent": "runway-finder"})
-            if r.ok:
-                break
-        r.raise_for_status()
+        ways = overpass(f'[out:json][timeout:90];way["highway"]({south},{west},{north},{east});out geom;')
         roads = [{"kind": way["tags"]["highway"], "lon": [p["lon"] for p in way["geometry"]],
-                  "lat": [p["lat"] for p in way["geometry"]]} for way in r.json()["elements"]]
+                  "lat": [p["lat"] for p in way["geometry"]]} for way in ways]
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w") as f:
             json.dump(roads, f)

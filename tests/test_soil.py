@@ -13,10 +13,10 @@ sys.path.insert(0, ROOT)
 import soil  # noqa: E402
 
 
-def a_soil(area, name="Weld silt loam", drainage="Well drained", flooding="None", ponding_pct="0"):
+def a_soil(area, name="Weld silt loam", drainage="Well drained", flooding="None", ponding_pct="0", weak_pct="0"):
     """One row as USDA sends it: every value is text, and missing ones are None."""
     return {"area": str(area), "name": name, "drainage": drainage, "flooding": flooding,
-            "ponding_pct": ponding_pct}
+            "ponding_pct": ponding_pct, "weak_pct": weak_pct}
 
 
 CREEK_BED = {"name": "Sandy alluvial land", "drainage": "Well drained", "flooding": "Frequent"}
@@ -42,6 +42,20 @@ class SoilVerdict(unittest.TestCase):
     def test_land_nobody_surveyed_is_never_called_dry(self):
         self.assertEqual(self.check(a_soil(90), a_soil(10, **NO_ACCESS)), ("unsurveyed", 0, 10))
         self.assertEqual(self.check(), ("no data", None, None))
+
+
+class SoilStrength(unittest.TestCase):
+    def strength(self, *soils):
+        s = soil.summarize(list(soils))
+        return s["soil_strength"], s["soil_weak_pct"]
+
+    def test_weak_soil_counts_by_its_share_of_the_mix_and_of_the_strip(self):
+        # Half the strip is a soil mix that is 40% the weak kind: 20% of the strip is weak.
+        self.assertEqual(self.strength(a_soil(50), a_soil(50, weak_pct="40")), ("weak", 20))
+        self.assertEqual(self.strength(a_soil(90), a_soil(10, weak_pct="40")), ("firm", 4))
+
+    def test_soil_nobody_rated_is_no_data_not_firm(self):
+        self.assertEqual(self.strength(a_soil(100, weak_pct=None)), ("no data", None))
 
 
 if __name__ == "__main__":

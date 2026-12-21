@@ -10,22 +10,27 @@ WHY
 WHAT IT DOES
   For each site in windrunner_candidates.csv: ask USDA which soils lie under the WHOLE strip and how much
   of the strip each one covers (the center point alone can land on a soil that covers 2% of it). It adds
-  four columns to the CSV:
+  six columns to the CSV:
     soil_main            the soil under most of the strip
     soil_wet_pct         % of the strip on soil that floods or ponds in at least 5% of years
     soil_unsurveyed_pct  % of the strip the survey couldn't rate
     soil_check           "dry", "wet", "unsurveyed" or "no data"
+    soil_weak_pct        % of the strip on soil USDA rates "very limited" for unpaved roads (low strength,
+                         shrink-swell, frost heave...): poor performance and high upkeep expected
+    soil_strength        "firm" (at most 5% weak), "weak" or "no data"
   Like the ground check, it flags sites and never deletes them.
 
 LIMITS
-  Soil maps are drawn for fields, not runways: the lines between soils can be tens of meters off. And they
-  don't measure strength, so "dry" doesn't mean the ground can carry a loaded WindRunner.
+  Soil maps are drawn for fields, not runways: the lines between soils can be tens of meters off. The road
+  rating is the closest thing the survey has to "can it carry an aircraft", but it's written for cars and
+  trucks on unpaved roads, so "firm" is a first screen, not a bearing test for a loaded WindRunner.
 
 Data: USDA soil survey (SSURGO), from the Soil Data Access web service. US only, free, no key.
 Run:
   python soil.py
 """
 
+import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +43,8 @@ from soil_map import FLOODS, LAKE_BEDS, short_name
 SOIL_URL = "https://SDMDataAccess.sc.egov.usda.gov/Tabular/post.rest"
 SOIL_TIMEOUT_S = 60
 QUERIES_AT_ONCE = 4              # each takes ~5 s; a few at a time is polite to a free service
-SOIL_COLUMNS = ["soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check"]
+SOIL_COLUMNS = ["soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength"]
+ROAD_RULE = "ENG - Unpaved Local Roads and Streets"      # USDA's rating closest to an unpaved airstrip
 
 # Ponding is judged like flooding (see soil_map.py): only if it happens in at least 5% of years.
 PONDS_PCT = 50                   # a soil counts as ponding if at least this % of it ponds that often
@@ -51,7 +57,10 @@ QUERY = """
 SELECT s.area, mu.muname AS name, ma.drclassdcd AS drainage, ma.flodfreqdcd AS flooding,
        (SELECT SUM(c.comppct_r) FROM component c WHERE c.mukey = s.mukey AND EXISTS
          (SELECT 1 FROM comonth m WHERE m.cokey = c.cokey
-          AND m.pondfreqcl IN ('Occasional', 'Frequent', 'Very frequent'))) AS ponding_pct
+          AND m.pondfreqcl IN ('Occasional', 'Frequent', 'Very frequent'))) AS ponding_pct,
+       (SELECT SUM(CASE WHEN ci.interphrc = 'Very limited' THEN c.comppct_r ELSE 0 END)
+        FROM component c JOIN cointerp ci ON ci.cokey = c.cokey
+        WHERE c.mukey = s.mukey AND ci.mrulename = '{road_rule}' AND ci.ruledepth = 0) AS weak_pct
 FROM (SELECT p.mukey, SUM(p.mupolygongeo.STIntersection(strip.shape).STArea()) AS area
       FROM mupolygon p, (SELECT geometry::STGeomFromText('{strip}', 4326) AS shape) strip
       WHERE p.mupolygongeo.STIntersects(strip.shape) = 1
@@ -72,7 +81,7 @@ def strip_outline(x, y, angle_deg, length_m, to_lonlat):
 def download_soils(outline):
     """The soils under one strip, biggest first: [{"area", "name", "drainage", "flooding", ...}, ...]."""
     import requests
-    body = {"format": "JSON+COLUMNNAME", "query": QUERY.format(strip=outline)}
+    body = {"format": "JSON+COLUMNNAME", "query": QUERY.format(strip=outline, road_rule=ROAD_RULE)}
     r = requests.post(SOIL_URL, json=body, timeout=SOIL_TIMEOUT_S)
     r.raise_for_status()
     table = r.json().get("Table", [])         # the first row holds the column names; no soils, no table
@@ -82,7 +91,8 @@ def download_soils(outline):
 def site_soils(x, y, angle_deg, length_m, to_lonlat):
     """download_soils() for one site, cached."""
     lon, lat = to_lonlat.transform(x, y)
-    path = os.path.join(place.path(CACHE_DIR), f"soil_{lon:.5f}_{lat:.5f}_{round(angle_deg)}_{round(length_m)}.json")
+    asked = hashlib.sha256(QUERY.encode()).hexdigest()[:6]          # a changed question is asked again
+    path = os.path.join(place.path(CACHE_DIR), f"soil_{asked}_{lon:.5f}_{lat:.5f}_{round(angle_deg)}_{round(length_m)}.json")
     if not os.path.exists(path):
         soils = download_soils(strip_outline(x, y, angle_deg, length_m, to_lonlat))
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -107,13 +117,17 @@ def summarize(soils):
     """The SOIL_COLUMNS for one strip, from the soils under it."""
     total = sum(float(s["area"]) for s in soils)
     if not total:
-        return dict(zip(SOIL_COLUMNS, [None, None, None, "no data"]))
+        return dict(zip(SOIL_COLUMNS, [None, None, None, "no data", None, "no data"]))
 
     def share_pct(test):
         return round(100 * sum(float(s["area"]) for s in soils if test(s)) / total)
     wet, unsurveyed = share_pct(is_wet), share_pct(is_unsurveyed)
+    # weak_pct is how much of a soil mix is the weak kind; None means USDA didn't rate that soil for roads.
+    rated = [s for s in soils if s.get("weak_pct") is not None]
+    weak = round(sum(float(s["area"]) * float(s["weak_pct"]) / 100 for s in rated) / total * 100) if rated else None
     return {"soil_main": short_name(soils[0]["name"]), "soil_wet_pct": wet, "soil_unsurveyed_pct": unsurveyed,
-            "soil_check": verdict(wet, unsurveyed)}
+            "soil_check": verdict(wet, unsurveyed), "soil_weak_pct": weak,
+            "soil_strength": "no data" if weak is None else "firm" if weak <= FLAG_PCT else "weak"}
 
 
 def verdict(wet_pct, unsurveyed_pct):

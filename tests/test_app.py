@@ -31,7 +31,7 @@ class App(unittest.TestCase):
 
     def test_the_app_loads_with_every_requirement_checked(self):
         self.assertFalse(self.app.exception)
-        self.assertEqual(len(self.panel()), 10)                      # the 10 modeled requirements
+        self.assertEqual(len(self.panel()), 11)                      # the 11 modeled requirements
         self.assertTrue(all("FAIL" not in line for line in self.panel()))   # the defaults break nothing
 
     def test_dragging_clearance_below_1000_m_fails_req_005(self):
@@ -56,17 +56,21 @@ class App(unittest.TestCase):
         self.assertIn("no wind turbines around Nowhere, Alabama", self.app.warning[0].value)
         self.assertTrue(any('run_all.py --place "33.0,-87.0"' in i.value for i in self.app.info))
         self.app.selectbox(key="place").set_value(place.LIMON).run()
-        self.assertEqual(len(self.panel()), 10)
+        self.assertEqual(len(self.panel()), 11)
 
-    def test_the_check_button_fills_in_ground_and_soil(self):
-        button = next(b for b in self.app.button if b.label.startswith("Check the ground and soil"))
+    def test_the_check_button_fills_in_ground_soil_and_roads(self):
+        button = next(b for b in self.app.button if b.label.startswith("Check the ground, soil, roads and land"))
         with mock.patch("ground_check.site_flatness", return_value=None), \
-                mock.patch("soil.site_soils", return_value=[CREEK_BED]):
+                mock.patch("soil.site_soils", return_value=[CREEK_BED]), \
+                mock.patch("roads.download_roads", return_value=[]), \
+                mock.patch("land.areas_under", return_value=[]), mock.patch("land.manager_names", return_value={}):
             button.click().run()
         self.assertFalse(self.app.exception)
         table = next(d.value for d in self.app.dataframe if "soil_check" in d.value)
         self.assertEqual(set(table["soil_check"]), {"wet"})
         self.assertEqual(set(table["ground_check"]), {"no data"})
+        self.assertEqual(set(table["road_check"]), {"no mapped road"})
+        self.assertEqual(set(table["land_check"]), {"private"})
 
 
 if __name__ == "__main__":

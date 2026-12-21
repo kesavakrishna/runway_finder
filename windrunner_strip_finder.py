@@ -405,18 +405,25 @@ def approach_penetrations(x, y, angle_deg, dem, xs, ys, turbines, length_m=STRIP
 
     Both ends are checked (planes can land from either direction), plus turbines right beside the runway.
     """
-    tx, ty, th = turbines
     end_a, end_b, u = runway_ends(x, y, angle_deg, length_m)
     perp = np.array([-u[1], u[0]])                 # u turned 90 degrees: the "sideways" arrow
     # Offsets of every turbine from the runway CENTER, then split into along / sideways distances.
-    rel_c = np.stack([tx - x, ty - y], axis=1)
+    rel_c = np.stack([turbines[0] - x, turbines[1] - y], axis=1)
     along_c, side_c = rel_c @ u, rel_c @ perp
+    # Only those within reach of a ramp can block it. Skipping the rest early matters with power lines,
+    # which are tens of thousands of points: looking up the ground under each one is the slow part.
+    reach = (np.abs(along_c) <= length_m / 2 + PRIMARY_EXT_M + APPROACH_LEN_M) & (np.abs(side_c) <= APPROACH_OUTER_W_M / 2)
+    tx, ty, th = (np.asarray(a)[reach] for a in turbines)
+    along_c, side_c = along_c[reach], side_c[reach]
     # Check 0: turbines right beside the runway itself (within 76 m of the centerline, along its length).
     along_runway = np.abs(along_c) <= length_m / 2 + PRIMARY_EXT_M
     beside_runway = np.abs(side_c) <= APPROACH_INNER_W_M / 2
     hits = along_runway & beside_runway
     # Each turbine's top = ground height where it stands + its blade-tip height.
-    t_top = np.array([sample_grid(dem, xs, ys, a, b) for a, b in zip(tx, ty)]) + th
+    # (sample_grid() for every turbine at once: the nearest square's height)
+    cols = np.clip(np.round((tx - xs[0]) / (xs[1] - xs[0])).astype(int), 0, len(xs) - 1)
+    rows = np.clip(np.round((ty - ys[0]) / (ys[1] - ys[0])).astype(int), 0, len(ys) - 1)
+    t_top = dem[rows, cols] + th
     # Now the ramp off each end. "outward" points away from the runway: +u at one end, -u at the other.
     end_ground_a = sample_grid(dem, xs, ys, end_a[0], end_a[1])
     end_ground_b = sample_grid(dem, xs, ys, end_b[0], end_b[1])
@@ -463,14 +470,15 @@ def turbine_distance_grid(turbines, xs, ys, shape, res=RES_M):
 
 def select_sites(fits, best_angle, best_slope, xs, ys, dem, turbines=None, top_n=TOP_N,
                  min_sep=MIN_SEPARATION_M, max_dist=MAX_DIST_TO_TURBINE_M,
-                 min_clear=MIN_TURBINE_CLEARANCE_M, res=RES_M, max_tries=MAX_TRIES, length_m=STRIP_LENGTH_M):
+                 min_clear=MIN_TURBINE_CLEARANCE_M, res=RES_M, max_tries=MAX_TRIES, length_m=STRIP_LENGTH_M,
+                 obstacles=None):
     """
     Choose up to top_n distinct runway sites, best (flattest) first. A "greedy" loop:
 
       1. Give every square a score = its average slope. Squares where no runway fits, or that are
          not 1-10 km from a turbine, get "infinity", meaning "not allowed".
       2. Take the square with the lowest score (the flattest allowed spot).
-      3. Run the approach check (step 5).
+      3. Run the approach check (step 5), against turbines and any other obstacles (power lines, towers).
          - Blocked: rule out a small 90 m circle around it, so the next try is a nearby spot.
          - Clear:   accept it, then rule out a big 5 km circle around it.
       4. Repeat until we have top_n sites or nothing allowed is left.
@@ -492,16 +500,18 @@ def select_sites(fits, best_angle, best_slope, xs, ys, dem, turbines=None, top_n
         tries += 1
         r, c = np.unravel_index(i, score.shape)   # argmin gives one number; turn it into (row, column)
         x, y, ang = float(xs[c]), float(ys[r]), float(best_angle[r, c])
-        pen = None
+        pen = obstacle_pen = None
         if turbines is not None:
             pen = approach_penetrations(x, y, ang, dem, xs, ys, turbines, length_m)
-        if pen:                                           # blocked approach: try nearby spots instead
+        if obstacles is not None and not pen:
+            obstacle_pen = approach_penetrations(x, y, ang, dem, xs, ys, obstacles, length_m)
+        if pen or obstacle_pen:                           # blocked approach: try nearby spots instead
             skipped += 1
             rule_out(score, r, c, BLOCKED_RULE_OUT_M, res)
             continue
         nearest = None if dist is None else round(float(dist[r, c]))
         sites.append(site_record(len(sites) + 1, x, y, ang, float(best_slope[r, c]),
-                                 dem, xs, ys, length_m, nearest, pen))
+                                 dem, xs, ys, length_m, nearest, pen, obstacle_pen))
         rule_out(score, r, c, min_sep, res)
     print(f"Chose {len(sites)} sites ({skipped} spots skipped for blocked approaches)")
     return sites, skipped
@@ -529,8 +539,11 @@ def rule_out(score, r, c, radius_m, res=RES_M):
     score[r0:r1, c0:c1][in_circle] = np.inf
 
 
-def site_record(rank, x, y, ang, mean_slope, dem, xs, ys, length_m, nearest, pen):
-    """One row of the results table, for a site whose approach is clear."""
+def site_record(rank, x, y, ang, mean_slope, dem, xs, ys, length_m, nearest, pen, obstacle_pen=None):
+    """
+    One row of the results table, for a site whose approach is clear. Without the obstacle data,
+    obstacle_penetrations is left out, so REQ-013 shows NO DATA instead of a pass nobody checked.
+    """
     end_a, end_b, _ = runway_ends(x, y, ang, length_m)
     height_a = sample_grid(dem, xs, ys, *end_a)                   # ground height at each end
     height_b = sample_grid(dem, xs, ys, *end_b)
@@ -545,7 +558,7 @@ def site_record(rank, x, y, ang, mean_slope, dem, xs, ys, length_m, nearest, pen
         "elevation_m": round((height_a + height_b) / 2, 1),
         "nearest_turbine_m": nearest,
         "part77_penetrations": pen,
-    }
+    } | ({} if obstacle_pen is None else {"obstacle_penetrations": obstacle_pen})
 
 
 # ============================================================================= STEP 6: OUTPUTS
@@ -695,7 +708,18 @@ def prepare(cache=None):
         turbines_xyh = (np.asarray(tx), np.asarray(ty), turbines[2])
     return {"dem": dem, "landcover": landcover, "xs": xs, "ys": ys,
             "slope": slope_percent(dem), "turbines": turbines_xyh, "winds": load_winds(),
-            "wet": load_soil_map(xs, ys)}
+            "wet": load_soil_map(xs, ys), "obstacles": load_obstacles()}
+
+
+def load_obstacles():
+    """Power lines and FAA obstacles as (x, y, height) (see obstacles.py), or None if they can't be downloaded."""
+    from pyproj import Transformer
+    import obstacles                # here, not at the top: obstacles -> roads -> this file would go in a circle
+    try:
+        return obstacles.load(Transformer.from_crs("EPSG:4326", place.UTM_CRS, always_xy=True))
+    except Exception as e:  # keep going without them: REQ-013 then shows NO DATA instead of a result
+        print("Could not load power lines and FAA obstacles (continuing without them). Error:", e)
+        return None
 
 
 def load_soil_map(xs, ys):
@@ -772,7 +796,7 @@ def run(prep, settings=None):
     sites, skipped = select_sites(fits, best_angle, best_slope, prep["xs"], prep["ys"], prep["dem"],
                                   prep["turbines"], top_n=int(s["top_n"]), min_sep=s["min_separation_m"],
                                   max_dist=s["max_dist_to_turbine_m"], min_clear=s["min_turbine_clearance_m"],
-                                  length_m=s["strip_length_m"])
+                                  length_m=s["strip_length_m"], obstacles=prep.get("obstacles"))
     add_wind_coverage(sites, prep.get("winds"))
     add_flood_soil(sites, prep.get("wet"), prep["xs"], prep["ys"])
     stats = {

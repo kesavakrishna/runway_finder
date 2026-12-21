@@ -235,6 +235,7 @@ ATTRIBUTE_MAP = {
     "strip.windCoveragePct": {"field": "wind_coverage_pct"},
     "strip.endToEndGradePct": {"field": "end_to_end_grade_pct"},
     "approach.turbinePenetrations": {"field": "part77_penetrations"},
+    "approach.obstaclePenetrations": {"field": "obstacle_penetrations"},
     "site.distanceToNearestTurbineM": {">=": "min_turbine_clearance_m", "<=": "max_dist_to_turbine_m",
                                        "field": "nearest_turbine_m"},
     "site.landCoverClass": {"field": None, "enforced_by": "the screen's land-cover filter"},
@@ -284,7 +285,7 @@ def verify(model, sites, provenance, req_text=None, inconsistent=()):
 
     Worth knowing for an honest discussion: most of these checks confirm the thread's plumbing
     rather than give independent evidence. The screen already filters by length, turbine distance,
-    blocked approaches and flood-prone soil, so REQ-001, 005, 006, 004 and 012 pass by construction. Their checks prove the
+    blocked approaches and flood-prone soil, so REQ-001, 005, 006, 004, 012 and 013 pass by construction. Their checks prove the
     model's numbers really reached the screen. REQ-003 (end-to-end grade) is the one independent
     check: the screen never filters on it, it's measured afterwards.
     """

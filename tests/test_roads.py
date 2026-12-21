@@ -6,6 +6,7 @@ Run from the project folder:
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -45,6 +46,21 @@ class RoadPoints(unittest.TestCase):
     def test_a_road_only_planned_is_left_out(self):
         road = {"kind": "proposed", "lon": [0, 0], "lat": [-2000, 2000]}
         self.assertEqual(roads.road_points([road], self.Flat()), [])
+
+
+class Overpass(unittest.TestCase):
+    @staticmethod
+    def reply(kind, body):
+        r = mock.Mock(ok=True, headers={"content-type": kind})
+        r.json.return_value = body
+        return r
+
+    def test_an_error_page_with_an_ok_status_is_not_data(self):
+        busy = self.reply("text/html", None)
+        good = self.reply("application/json", {"elements": ["a road"]})
+        with mock.patch("requests.post", side_effect=[busy, busy, good]), mock.patch("time.sleep") as sleep:
+            self.assertEqual(roads.overpass("query"), ["a road"])
+        sleep.assert_called_once()                  # both servers failed once, so it waited before trying again
 
 
 if __name__ == "__main__":

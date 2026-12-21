@@ -36,10 +36,11 @@ with open(os.path.join(ROOT, dt.MODEL_FILE)) as f:
 REQ = {r["id"]: r for r in REQS}
 
 
-def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830, wind_pct=98.0, flood_pct=0.0):
+def site(grade=0.5, turbine_m=3000, penetrations=0, length=1830, wind_pct=98.0, flood_pct=0.0, obstacles=0):
     """A hand-made site with just the fields verification looks at. Defaults are a 'good' site."""
     return {"strip_length_m": length, "end_to_end_grade_pct": grade, "part77_penetrations": penetrations,
-            "nearest_turbine_m": turbine_m, "wind_coverage_pct": wind_pct, "flood_soil_pct": flood_pct}
+            "nearest_turbine_m": turbine_m, "wind_coverage_pct": wind_pct, "flood_soil_pct": flood_pct,
+            "obstacle_penetrations": obstacles}
 
 
 def fake_chat(tests):
@@ -54,8 +55,9 @@ class ParseModel(unittest.TestCase):
         """Runs before EACH test in this class, so every test starts from a freshly parsed model."""
         self.model = dt.parse_model(MODEL_TEXT)
 
-    def test_reads_the_ten_modeled_requirements(self):
-        self.assertEqual(sorted(self.model), [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-010", "REQ-011", "REQ-012"])
+    def test_reads_the_eleven_modeled_requirements(self):
+        self.assertEqual(sorted(self.model),
+                         [f"REQ-00{i}" for i in range(1, 8)] + ["REQ-010", "REQ-011", "REQ-012", "REQ-013"])
 
     def test_reads_constraints(self):
         self.assertEqual(self.model["REQ-001"]["constraint"], {"attr": "strip.lengthM", "op": ">=", "value": 1830.0})
@@ -153,6 +155,11 @@ class Verification(unittest.TestCase):
         del no_soil_map["flood_soil_pct"]
         v = dt.verify(self.model, [no_soil_map], self.provenance)
         self.assertEqual(v["REQ-012"][0], "NO DATA")
+
+    def test_power_lines_and_towers_are_checked_apart_from_turbines(self):
+        v = dt.verify(self.model, [site(), site(obstacles=2)], self.provenance)
+        self.assertEqual(v["REQ-013"], ("FAIL", "1/2 sites meet approach.obstaclePenetrations == 0"))
+        self.assertEqual(v["REQ-004"][0], "PASS")
 
 
 class CheckAnyRun(unittest.TestCase):

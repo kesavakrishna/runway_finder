@@ -299,7 +299,7 @@ def limon_validation(numbers):
 
 # ============================================================================= SCANS
 SCAN_SAMPLE = os.path.join("examples", "central_us_sites.csv")
-SCAN_COLUMNS = ["build_rank", "rank", "state", "problems", "mean_slope_pct", "nearest_turbine_m", "lat", "lon"]
+SCAN_COLUMNS = ["build_rank", "rank", "state", "problem_cost", "problems", "mean_slope_pct", "nearest_turbine_m", "lat", "lon"]
 
 
 def scans_tab():
@@ -310,8 +310,8 @@ def scans_tab():
         st.info("This scan was made before the checks ranked its sites; run scan_state.py again to rank them.")
         return
     shown = scan_filters(sites)
-    st.caption(f"{len(shown)} of {len(sites)} sites. Checked sites are numbered by how few problems the "
-               "checks found (build_rank); the rest are in flatness order (rank).")
+    st.caption(f"{len(shown)} of {len(sites)} sites. Checked sites are numbered by how hard their problems are "
+               "to fix (build_rank, from problem_cost); the rest are in flatness order (rank).")
     st.map(shown, latitude="lat", longitude="lon", size=300)
     shown = shown.sort_values(["build_rank", "rank"])           # unchecked sites (no build_rank) last
     st.dataframe(shown[[c for c in SCAN_COLUMNS if c in shown]], hide_index=True)

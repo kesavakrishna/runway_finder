@@ -25,6 +25,12 @@ HOW GOOD IS IT?  Not good enough yet, which is why run_all.py doesn't run it.
   be scored on 2026-12-20: its safety screening was down. Try it again with --score.)
   The labels were made by Claude, by eye, before seeing any answer; a person hasn't checked them yet.
 
+A SIMPLER CHECK THAT WORKS BETTER: line_check(), no model at all
+  A track, ditch or fence line shows up as a narrow band, lighter or darker than the ground on both sides,
+  running all the way across the strip. line_score() looks for that band at every angle up to 60 degrees off
+  straight across. On the same 45 photos: road 11 of 12 found, 4 false alarms in 24 (mostly field edges, which
+  often carry a fence). It's what scan_state.py --photos uses. Half a second a photo, and nothing to install.
+
 WHICH MODEL
   By default an NVIDIA model, with NVIDIA_API_KEY. To run a free model on this computer instead, install
   Ollama (ollama.com), download a model that reads images, and name it in PHOTO_MODEL_LOCAL:
@@ -46,6 +52,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+from scipy import ndimage
 
 import aerial
 import llm
@@ -72,6 +79,11 @@ THINGS = {
 }
 SERIOUS = ("road", "channel", "building")
 LABELS_FILE = "photo_labels.json"
+
+LINE_ANGLES_DEG = np.arange(-60, 61, 5)    # from straight across the strip
+LINE_FLANK_PX = 10          # a track or ditch is 3-6 m wide, so its sides are looked at 6 m out
+LINE_FOUND = 14             # the score that found 11 of 12 labelled roads with 4 false alarms in 24
+LINE_BLUR_PX = (2, 8)       # smooths away plough furrows, then removes slow changes in brightness
 
 PROMPT = """This aerial photo shows farmland or grassland from straight above, about 610 m wide. The two
 horizontal cyan lines are drawn on the photo: they mark the edges of a planned 90 m wide runway.
@@ -167,6 +179,43 @@ def look(path, chat=None):
     return None
 
 
+# ============================================================================= LINES ACROSS THE STRIP
+def line_score(path):
+    """How clearly a narrow line (a track, ditch or fence line) runs all the way across the strip in one photo."""
+    from PIL import Image
+    gray = np.asarray(Image.open(path).convert("L"), float)
+    detail = ndimage.gaussian_filter(gray, LINE_BLUR_PX[0]) - ndimage.gaussian_filter(gray, LINE_BLUR_PX[1])
+    mid = gray.shape[0] // 2
+    half = int(w.STRIP_WIDTH_M / 2 / PIXEL_M) - 4              # rows inside the drawn edges
+    rows = np.arange(mid - half, mid + half)
+    starts = np.arange(0, gray.shape[1], 2)
+    best = 0.0
+    for angle in np.radians(LINE_ANGLES_DEG):
+        cols = starts[:, None] + (rows - mid) * np.tan(angle)  # one candidate line per row of this array
+        on_photo = (cols.min(axis=1) >= 0) & (cols.max(axis=1) < gray.shape[1])
+        if not on_photo.any():
+            continue
+        r = np.broadcast_to(rows, cols.shape)
+        at = lambda shift: ndimage.map_coordinates(detail, [r, cols + shift], order=1, mode="nearest")
+        side = LINE_FLANK_PX / np.cos(angle)
+        center, left, right = at(0), at(-side), at(side)
+        for sign in (1, -1):                                   # lighter (gravel) or darker (a wet ditch)
+            stands_out = np.minimum(sign * (center - left), sign * (center - right))
+            # the median along the line: a line must stand out most of the way across, not in one spot
+            best = max(best, np.median(stands_out, axis=1)[on_photo].max())
+    return best
+
+
+def line_check(sites):
+    """{"photo_check": "line across the strip" or "nothing seen"} for every site, from its section photos."""
+    found = []
+    for s in sites:
+        paths = section_photos(s["x"], s["y"], s["angle_deg"], s["strip_length_m"])
+        crossed = any(line_score(p) >= LINE_FOUND for p in paths)
+        found.append({"photo_check": "line across the strip" if crossed else "nothing seen"})
+    return found
+
+
 # ============================================================================= THE VERDICT
 def summarize(sections):
     """The two columns for one site, from its sections' answers. The code decides; the model only looks."""
@@ -206,6 +255,13 @@ def score_main():
     with open(LABELS_FILE, encoding="utf-8") as f:
         labels = json.load(f)["photos"]
     paths = [os.path.join(aerial.CACHE_DIR, photo + ".jpg") for photo in labels]
+    # The line check first: it takes seconds, while a model on a laptop takes about a minute a photo.
+    lines = {photo: line_score(path) >= LINE_FOUND for photo, path in zip(labels, paths)}
+    roads = [(label["road"], lines[photo]) for photo, label in labels.items() if label["road"] != "unsure"]
+    print(f"line_check (no model): road found {sum(seen for real, seen in roads if real == 'yes')} of "
+          f"{sum(real == 'yes' for real, _ in roads)}; false alarms "
+          f"{sum(seen for real, seen in roads if real == 'no')} of {sum(real == 'no' for real, _ in roads)}",
+          flush=True)
     with ThreadPoolExecutor(max_workers=AT_ONCE) as pool:
         answers = dict(zip(labels, pool.map(look, paths)))
     print(f"{VISION_MODEL} on {len(labels)} labelled photos ({sum(a is None for a in answers.values())} unread)")

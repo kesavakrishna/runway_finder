@@ -5,6 +5,8 @@ Scan a whole state for airstrip sites, instead of one area at a time.
   python scan_state.py CO --check 40
   python scan_state.py CO KS TX    # several states as one region, with one list and one map
   python scan_state.py CO KS TX --per-state 20     # also check the best 20 of each state, not just the flattest
+  python scan_state.py CO KS TX --recheck          # only the checks a saved scan is missing (no map rescan)
+  python scan_state.py CO KS TX --photos 10        # also look for tracks on the 10 most buildable sites' photos
 
 WHY IT'S FAST ENOUGH
   A site must be within 10 km of a wind turbine, so most of a state never needs downloading. The scan lays
@@ -16,13 +18,15 @@ WHAT IT DOES
   2. scan_area  runs the normal screen (windrunner_strip_finder.py) on each area
   3. merge()    puts the sites in one list, flattest first, at least 5 km apart
   4. the ground, soil, road, land, airspace and water checks on the best ones (--check, 40 by default)
-  5. rank_buildable() numbers the checked sites by how few problems the checks found
+  5. rank_buildable() numbers the checked sites by how hard their problems are to fix (COST)
+  6. with --photos, the best sites' aerial photos are searched for unmapped tracks, ditches and fence lines
 Maps are cached in places/, so a second run takes a few minutes, and a stopped run carries on where it was.
 
 Outputs: scans/<state>_sites.csv (with "problems" and "build_rank") and scans/<state>_sites.png
 
 LIMITS
-  An area that fails twice (no internet) is listed at the end, not hidden: run it again to fill it in.
+  An area that fails twice (no internet) is listed, not hidden: run it again to fill it in. A check that fails
+  (a busy server) is listed too: --recheck fills it in without scanning the maps again.
   "In the state" means near one of the state's turbines, so a site can lie just over the border.
 """
 
@@ -53,12 +57,19 @@ CHECK_COLUMNS = ["ground_p95_slope_pct", "ground_earthwork_m3", "ground_check", 
                  "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength", "soil_aashto", "soil_subgrade",
                  "roads_crossing", "road_check", "land_managers", "land_check", "airspace_notes", "airspace_check",
                  "flood_check", "wetlands"]
-# What each check says when it found nothing wrong. Anything else, "no data" too, counts as a problem:
-# a site nobody could check isn't as ready as one that passed. Soil strength is judged by the subgrade
-# (clay is the problem), not by the unpaved-road rating, which flags most soils and tells them apart less.
+# What each check says when it found nothing wrong. Anything else counts as a problem. Soil strength is judged
+# by the subgrade (clay is the problem), not by the unpaved-road rating, which flags most soils and tells them
+# apart less. The photo check is optional, so a site nobody looked at isn't marked down.
 GOOD = {"ground_check": {"flat"}, "soil_check": {"dry"}, "soil_subgrade": {"good", "fair"},
         "road_check": {"no mapped road"}, "airspace_check": {"clear"}, "flood_check": {"outside"},
-        "wetlands": {"none mapped"}}
+        "wetlands": {"none mapped"}, "photo_check": {"nothing seen", "no data"}}
+# How hard each problem is to fix, roughly: 1 is days of work (a thicker gravel base on clay), 3 can end the
+# site (rough ground means earthwork; building on a wetland needs a federal permit). Easy to change.
+COST = {"ground_check": 3, "soil_check": 2, "soil_subgrade": 1, "road_check": 2, "airspace_check": 2,
+        "flood_check": 2, "wetlands": 3, "photo_check": 1}    # a line on the photo: often a track, easy to move
+# Nobody could check: less ready than a pass, but not a known problem either.
+UNKNOWN = {"no data", "unsurveyed", "not mapped", "not studied"}
+UNKNOWN_COST = 1
 
 
 # ============================================================================= WHICH AREAS TO LOAD
@@ -203,31 +214,56 @@ def to_check(sites, how_many, per_state=0):
     return list({s["rank"]: s for s in chosen}.values())          # each site once
 
 
+def by_area(sites):
+    """The sites grouped by the area they were found in: {(lat, lon) of its center: [sites]}."""
+    groups = {}
+    for s in sites:
+        groups.setdefault((s["area_lat"], s["area_lon"]), []).append(s)
+    return groups
+
+
 def check_best(sites, how_many, per_state=0):
-    """Add all the checks to the sites to_check picks. Returns the failures."""
-    by_area = {}
-    for s in to_check(sites, how_many, per_state):
-        by_area.setdefault((s["area_lat"], s["area_lon"]), []).append(s)
-    done, failed = run_areas(check_area, list(by_area.items()))
+    """Add all the checks to the sites to_check picks that don't have them yet. Returns the failures."""
+    todo = [s for s in to_check(sites, how_many, per_state) if s.get("ground_check") is None]
+    print(f"Checking {len(todo)} sites ...")
+    done, failed = run_areas(check_area, list(by_area(todo).items()))
     found = {rank: columns for result in done.values() for rank, columns in result.items()}
     for s in sites:
-        s.update(dict.fromkeys(CHECK_COLUMNS) | found.get(s["rank"], {}))
+        s.update({c: s.get(c) for c in CHECK_COLUMNS} | found.get(s["rank"], {}))
     return failed
 
 
+def photo_check_best(sites, how_many):
+    """Look for a track, ditch or fence line across the strip in the photos of the how_many most buildable sites."""
+    import photo_check
+    best = sorted((s for s in sites if s["build_rank"]), key=lambda s: s["build_rank"])[:how_many]
+    print(f"Looking at the aerial photos of {len(best)} sites ...")
+    for center, area_sites in by_area(best).items():
+        place.use(center)                       # the photos are cached in that area's folder
+        for s, found in zip(area_sites, photo_check.line_check(area_sites)):
+            s.update(found)
+
+
 def problems(site):
-    """What the checks found wrong with a checked site, e.g. ["soil_strength: weak", "road_check: road crosses"]."""
-    return [f"{column}: {site[column]}" for column, good in GOOD.items() if site[column] not in good]
+    """What the checks found wrong with a checked site, e.g. ["soil_subgrade: poor", "road_check: road crosses"]."""
+    ran = {column: good for column, good in GOOD.items() if site.get(column) is not None}   # photos are optional
+    return [f"{column}: {site[column]}" for column, good in ran.items() if site[column] not in good]
+
+
+def cost(site):
+    """How hard the checked site's problems are to fix, added up (COST, or UNKNOWN_COST for a check with no data)."""
+    found = [p.split(": ", 1) for p in problems(site)]
+    return sum(UNKNOWN_COST if verdict in UNKNOWN else COST[column] for column, verdict in found)
 
 
 def rank_buildable(sites):
-    """Number the checked sites 1, 2, ... by how few problems the checks found, then by the screen's rank."""
+    """Number the checked sites 1, 2, ... by how hard their problems are to fix, then by the screen's rank."""
     checked = [s for s in sites if s["ground_check"] is not None]
     for s in sites:
         s["problems"] = "; ".join(problems(s)) if s in checked else None
+        s["problem_cost"] = cost(s) if s in checked else None
         s["build_rank"] = None
-    by_problems = sorted(checked, key=lambda s: (len(problems(s)), s["rank"]))
-    for n, s in enumerate(by_problems, 1):
+    for n, s in enumerate(sorted(checked, key=lambda s: (s["problem_cost"], s["rank"])), 1):
         s["build_rank"] = n
 
 
@@ -262,38 +298,58 @@ def save_map(sites, lon, lat, state, path):
     plt.close(fig)
 
 
+def scan_region(lon, lat, state, region):
+    """Every site near the region's turbines, in one list (steps 1 to 3). Says which areas couldn't be scanned."""
+    centers = cover(lon, lat)
+    print(f"{region}: {len(lon):,} turbines, covered by {len(centers)} areas")
+    done, failed = scan(centers)
+    for n, why in failed:
+        print(f"  NOT SCANNED: the area around {centers[n]} ({why})")
+    for n, (_, missing) in done.items():
+        if missing:
+            print(f"  searched without {' and '.join(missing)}: the area around {centers[n]}")
+    sites = merge([s for found, _ in done.values() for s in found], lon, lat, state)
+    if not sites:
+        raise SystemExit("No site passed every rule." if not failed else f"Nothing to save; failures: {failed}")
+    print(f"{len(sites)} sites.")
+    return sites
+
+
+def saved_sites(csv):
+    """The sites of an earlier scan, with the checks they already have, so a recheck only asks for what's missing."""
+    import pandas as pd
+    if not os.path.exists(csv):
+        raise SystemExit(f"No earlier scan at {csv}: run it without --recheck first.")
+    df = pd.read_csv(csv)
+    return df.astype(object).where(df.notna(), None).to_dict("records")
+
+
 def main():
     import pandas as pd
     ap = argparse.ArgumentParser()
     ap.add_argument("states", type=str.upper, nargs="+", help="two-letter state codes, like CO KS")
     ap.add_argument("--check", type=int, default=SITES_CHECKED, help="how many of the best sites to check")
     ap.add_argument("--per-state", type=int, default=0, help="also check this many of the best in each state")
+    ap.add_argument("--recheck", action="store_true", help="reuse the saved scan; only run the missing checks")
+    ap.add_argument("--photos", type=int, default=0, help="look for tracks on this many of the best sites' photos")
     args = ap.parse_args()
     region = "-".join(args.states)
+    out = os.path.join(OUT_DIR, f"{region}_sites")
     lon, lat, state = state_turbines(args.states)
-    centers = cover(lon, lat)
-    print(f"{region}: {len(lon):,} turbines, covered by {len(centers)} areas")
-    done, failed = scan(centers)
-    sites = merge([s for found, _ in done.values() for s in found], lon, lat, state)
-    if not sites:
-        raise SystemExit("No site passed every rule." if not failed else f"Nothing to save; failures: {failed}")
-    print(f"{len(sites)} sites. Checking {len(to_check(sites, args.check, args.per_state))} of them ...")
+    sites = saved_sites(out + ".csv") if args.recheck else scan_region(lon, lat, state, region)
     unchecked = check_best(sites, args.check, args.per_state)
     rank_buildable(sites)
+    if args.photos:
+        photo_check_best(sites, args.photos)
+        rank_buildable(sites)
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    out = os.path.join(OUT_DIR, f"{region}_sites")
     pd.DataFrame(sites).to_csv(out + ".csv", index=False)
     save_map(sites, lon, lat, region, out + ".png")
     clean = sum(s["problems"] == "" for s in sites)
     print(f"Saved {out}.csv and .png: {len(sites)} sites, {clean} of the checked ones with no problems found")
-    for n, why in failed:
-        print(f"  NOT SCANNED: the area around {centers[n]} ({why})")
-    for n, (_, missing) in done.items():
-        if missing:
-            print(f"  searched without {' and '.join(missing)}: the area around {centers[n]}")
     for _, why in unchecked:
-        print(f"  a check failed: {why}")
+        print(f"  a check failed: {why}  (run again with --recheck to fill it in)")
 
 
 if __name__ == "__main__":

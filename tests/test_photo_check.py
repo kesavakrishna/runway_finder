@@ -78,5 +78,28 @@ class Straighten(unittest.TestCase):
         self.assertAlmostEqual(len(road) * pc.PIXEL_M, 20, delta=2)
 
 
+class Lines(unittest.TestCase):
+    @staticmethod
+    def score(draw):
+        """line_score of a plain field photo, shaped like a straightened section, after draw(pixels)."""
+        from PIL import Image
+        rows, cols = np.mgrid[0:367, 0:600]
+        pixels = np.random.default_rng(0).normal(120, 6, rows.shape)        # a field, with some texture
+        draw(pixels, rows, cols)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "section.jpg")
+            Image.fromarray(np.clip(pixels, 0, 255).astype("uint8")).convert("RGB").save(path)
+            return pc.line_score(path)
+
+    def test_a_slanted_track_across_the_strip_is_found(self):
+        def track(p, rows, cols):
+            p[np.abs((cols - 300) - (rows - 183) * np.tan(np.radians(30))) < 4] += 40   # 5 m wide, lighter
+        self.assertGreater(self.score(track), pc.LINE_FOUND)
+
+    def test_a_plain_field_and_an_edge_along_the_strip_are_not(self):
+        self.assertLess(self.score(lambda p, rows, cols: None), pc.LINE_FOUND)
+        self.assertLess(self.score(lambda p, rows, cols: p.__setitem__(rows == 183, 250)), pc.LINE_FOUND)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

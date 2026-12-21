@@ -107,6 +107,28 @@ class Buildable(unittest.TestCase):
     def test_no_data_counts_as_a_problem(self):
         self.assertEqual(ss.problems(self.checked(1, flood_check="not mapped")), ["flood_check: not mapped"])
 
+    def test_one_hard_problem_ranks_below_two_easy_ones(self):
+        wetland = self.checked(1, wetlands="Riverine")                                       # costs 3
+        clay_unmapped = self.checked(2, soil_subgrade="poor", flood_check="not mapped")      # costs 1 + 1
+        ss.rank_buildable([wetland, clay_unmapped])
+        self.assertEqual([wetland["build_rank"], clay_unmapped["build_rank"]], [2, 1])
+        self.assertEqual(clay_unmapped["problem_cost"], 2)
+
+    def test_photos_only_count_when_the_model_found_something(self):
+        self.assertEqual(ss.problems(self.checked(1, photo_check=None)), [])                 # not looked at
+        self.assertEqual(ss.problems(self.checked(1, photo_check="no data")), [])
+        self.assertEqual(ss.cost(self.checked(1, photo_check="line across the strip")), ss.COST["photo_check"])
+
+    def test_a_recheck_only_checks_the_sites_without_checks(self):
+        where = {"area_lat": 39.0, "area_lon": -103.0, "state": "CO"}
+        sites = [{**self.checked(1), **where}, {"rank": 2, **where}]
+        found = ({0: {2: {"ground_check": "flat"}}}, [])
+        with mock.patch.object(ss, "run_areas", return_value=found) as run, mock.patch("builtins.print"):
+            ss.check_best(sites, how_many=2)
+        jobs = run.call_args[0][1]
+        self.assertEqual([s["rank"] for _, area_sites in jobs for s in area_sites], [2])
+        self.assertEqual((sites[0]["soil_check"], sites[1]["ground_check"]), ("dry", "flat"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

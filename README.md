@@ -110,32 +110,42 @@ A site must be within 10 km of a wind turbine, so most of a state never needs do
 with as few Limon-sized areas as it can (36 for Colorado's 3,320 turbines), runs the same screen on each, 4 at a time,
 and merges the sites into one list. The flattest 40 (`--check 100` for more) also get every check: ground, soil,
 roads, land, airspace, flood zone and wetlands. The flattest sites cluster in one state (Texas has 81 of the
-flattest 100), so `--per-state 20` also checks the flattest 20 of every state. Then the checked sites are numbered again by how few problems the
-checks found (`build_rank`, with the problems listed in `problems`), so the most buildable site comes first, not
-just the flattest. A check with no data counts as a problem: a site nobody could check isn't as ready as one
-that passed.
+flattest 100), so `--per-state 20` also checks the flattest 20 of every state. Then the checked sites are numbered
+again by how hard their problems are to fix (`build_rank`, with the problems listed in `problems`), so the most
+buildable site comes first, not just the flattest. Each problem has a rough cost (`COST` in `scan_state.py`): 1 for
+a clay subgrade (a thicker gravel base), 2 for a road, wet soil, a flood zone or a nearby airport, and 3 for rough
+ground or a wetland (earthwork, or a federal permit). A check with no data costs 1: a site nobody could check isn't
+as ready as one that passed, but it isn't a known problem either. The costs are a judgment call, easy to change.
+
+The free map servers sometimes refuse a check when they're busy. `--recheck` reuses the saved scan and runs
+only the missing checks, without loading the maps again. `--photos 10` shows the 10 best sites' aerial photos
+to an image model (set `PHOTO_MODEL_LOCAL=qwen2.5vl:7b` to use a free local one), which adds a problem when it
+sees a road, a ditch or a building on the strip. It misses about half of what's there, so a "nothing seen" isn't
+a pass and costs nothing.
 
 ![Airstrip sites near the wind farms of eight central states](examples/central_us_sites.png)
 
 Colorado, Kansas, Texas, Iowa, Oklahoma, Illinois, Minnesota and Wyoming have 48,416 turbines, covered by 539
 areas, and 4,677 sites. 221 were checked: the flattest 100 plus the flattest 20 of each state. One site passes
-every check, and 8 have one problem each:
+every check. The top 9, with the 10 best sites' photos searched for tracks (`--photos 10`):
 
-| Build rank | Flatness rank | Where | The problem |
+| Build rank | Flatness rank | Where | The problems (cost) |
 |---|---|---|---|
-| 1 | 1201 | southern Wyoming, 65 km north of Laramie | none found |
-| 2 | 45 | Red River Valley, Minnesota | wet soil |
-| 3, 4, 5 | 56, 62, 81 | the south Texas coastal plain | clay subgrade |
-| 6, 7, 8 | 833, 923, 1007 | southern Wyoming, 30–40 km west of 1 | clay subgrade |
-| 9 | 1617 | southern Wyoming | a road crosses the strip |
+| 1 | 1201 | southern Wyoming, 65 km north of Laramie | none found (0) |
+| 2 | 81 | the south Texas coastal plain | clay subgrade (1) |
+| 3, 4, 5 | 833, 923, 1007 | southern Wyoming, 30–40 km west of 1 | clay subgrade (1) |
+| 6 | 8 | south Texas, near the Rio Grande valley | clay subgrade, no FEMA map (2) |
+| 7 | 45 | Red River Valley, Minnesota | wet soil (2) |
+| 8, 9 | 56, 62 | the south Texas coastal plain | clay subgrade, a track across the strip on the photo (2) |
 
 The best site is far down the flatness list: flat land is often flat because a river made it, and rivers bring
 wet soil, flood zones and roads. Without the per-state picks it would never have been checked.
 
-The aerial photos of the top 6 (looked at by eye, Dec 2026): both Wyoming sites are open grazing land with nothing
-across the strip (a ranch track passes just outside one end of number 6). The 4 farm sites are plowed fields, and
-3 of them (numbers 2, 3 and 4) have a dirt farm track across the strip that OpenStreetMap doesn't show. Easy to
-move, but "no mapped road" isn't "no road".
+Claude also looked at the photos of 6 of these by eye (Dec 2026): the Wyoming sites 1 and 3 are open grazing
+land with nothing across the strip. The farm sites are plowed fields, and 3 of them (numbers 7, 8 and 9) have a
+dirt farm track across the strip that OpenStreetMap doesn't show. The photo search found 2 of those 3 (the
+Minnesota track scored just under the line); the Qwen image model found none. Easy to move, but "no mapped
+road" isn't "no road".
 
 What held the others back:
 
@@ -280,6 +290,12 @@ photos, 3 per strip, in `photo_labels.json`), and those labels scored two ways o
 |---|---|---|---|---|
 | OpenStreetMap (`roads.py`) | 8 of 12 | 1 of 24 | not mapped | not checked |
 | Image model, Qwen2.5-VL 7B on a laptop (`photo_check.py`) | 6 of 12 | 0 | 0 of 5 | 1 of 2 |
+| Line search, no model (`photo_check.line_check`) | 11 of 12 | 4 of 24 | not separated | not checked |
+
+The line search looks for a narrow band, lighter or darker than the ground on both sides, running all the way
+across the strip at any angle up to 60 degrees. Most of its false alarms are field edges, which often carry a
+fence, so they're worth a look anyway. Its one threshold was picked on these same 45 photos, so the score is
+optimistic; on the 6 scan sites above it found 2 of 3 tracks with no false alarm. `scan_state.py --photos` uses it.
 
 The photos are of the 15 sites on the list before power lines were checked (one had a highway across it).
 `roads.py` is now part of the pipeline: on the current list, 11 of the 15 Limon sites have a mapped road across

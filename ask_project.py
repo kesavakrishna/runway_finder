@@ -34,7 +34,8 @@ TOOL_TEMPERATURE = 0.1       # low: picking tools and quoting results needs care
 SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct", "elevation_m",
                 "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct", "ground_p95_slope_pct",
                 "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check",
-                "soil_strength", "roads_crossing", "road_check", "land_check", "land_managers", "lat", "lon"]
+                "soil_strength", "roads_crossing", "road_check", "land_check", "land_managers", "airspace_check",
+                "airspace_notes", "flood_check", "wetlands", "lat", "lon"]
 
 
 # ============================================================================= THE TOOLS
@@ -164,7 +165,8 @@ TOOLS = {
               "strip floods or ponds (soil_wet_pct is how much), soil strength ('weak' means more than 5% is "
               "rated very limited for unpaved roads), and the road check: 'road crosses' means a road "
               "mapped on OpenStreetMap crosses the strip, and the land check: 'private', or who manages the public land "
-              "under it", '{"rank": <optional int>}', ["sites"]),
+              "under it, the airspace check ('clear', or near an airport or under airspace reaching the ground), "
+              "FEMA's flood zone (flood_check) and any mapped wetlands", '{"rank": <optional int>}', ["sites"]),
     "requirements": (tool_requirements, "every requirement: its text, model rule, verification and status",
                      "none", ["requirements", "traceability"]),
     "site_requirements": (tool_site_requirements, "every modeled requirement checked against one site",

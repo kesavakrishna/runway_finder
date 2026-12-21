@@ -29,9 +29,11 @@ import feedback_loop as fl
 import ground_check as gc
 import place
 import project_data as pdata
+import airspace
 import land
 import roads
 import soil
+import water
 import windrunner_strip_finder as w
 
 # The sliders: setting -> (label, lowest, highest, step). A float step makes a decimal slider.
@@ -49,7 +51,7 @@ SITE_COLUMNS = ["rank", "approx_runway", "mean_slope_pct", "end_to_end_grade_pct
                 "nearest_turbine_m", "part77_penetrations", "wind_coverage_pct", "flood_soil_pct",
                 "obstacle_penetrations"]
 CHECK_COLUMNS = ["ground_check", "earthwork_m3", "soil_check", "soil_wet_pct", "soil_main", "soil_strength",
-                 "road_check", "roads_crossing", "land_check"]
+                 "road_check", "roads_crossing", "land_check", "airspace_check", "flood_check", "wetlands"]
 STATUS_COLOR = {"PASS": "green", "PASS (by design)": "green", "FAIL": "red"}
 
 
@@ -108,22 +110,19 @@ def requirements_panel(settings, sites):
 
 
 def check_columns(sites):
-    """The ground, soil, road and land checks of the sites checked in this session (blank if not checked yet)."""
+    """The ground and map checks of the sites checked in this session (blank if not checked yet)."""
     checked = st.session_state.setdefault("checks", {})
     keys = [(s["x"], s["y"], s["angle_deg"], s["strip_length_m"]) for s in sites]
-    if st.button("Check the ground, soil, roads and land under these sites (downloads, cached)"):
+    if st.button("Check the ground, soil, roads, land, airspace and water at these sites (downloads, cached)"):
         to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
         try:
             for key, s in zip(keys, sites):
                 m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
                 checked[key] = {"ground_check": gc.verdict(m),
                                 "earthwork_m3": m["earthwork_m3"] if m else None}
-            for key, found in zip(keys, soil.check_sites(sites)):
-                checked[key].update(found)
-            for key, found in zip(keys, roads.check_sites(sites)):
-                checked[key].update(found)
-            for key, found in zip(keys, land.check_sites(sites)):
-                checked[key].update(found)
+            for check in (soil, roads, land, airspace, water):
+                for key, found in zip(keys, check.check_sites(sites)):
+                    checked[key].update(found)
         except Exception as e:  # no internet, or the data service is down: say so, keep the app running
             st.warning(f"A check failed ({type(e).__name__}); try again when online.")
     return pd.DataFrame([checked.get(key, {}) for key in keys], columns=CHECK_COLUMNS)

@@ -78,5 +78,22 @@ class Failures(unittest.TestCase):
         self.assertEqual(run.call_args.args[1], ["there"])
 
 
+class Buildable(unittest.TestCase):
+    @staticmethod
+    def checked(rank, **bad):
+        return {"rank": rank, **ss.GOOD, **bad}
+
+    def test_fewest_problems_first_then_the_flattest_and_unchecked_sites_get_no_number(self):
+        sites = [self.checked(1, soil_strength="weak", wetlands="Riverine"), self.checked(2, soil_strength="weak"),
+                 self.checked(3), dict(self.checked(4), ground_check=None)]
+        ss.rank_buildable(sites)
+        self.assertEqual([s["build_rank"] for s in sites], [3, 2, 1, None])
+        self.assertEqual(sites[0]["problems"], "soil_strength: weak; wetlands: Riverine")
+        self.assertEqual(sites[2]["problems"], "")
+
+    def test_no_data_counts_as_a_problem(self):
+        self.assertEqual(ss.problems(self.checked(1, flood_check="not mapped")), ["flood_check: not mapped"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

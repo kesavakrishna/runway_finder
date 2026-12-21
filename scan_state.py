@@ -14,10 +14,11 @@ WHAT IT DOES
   1. cover()    picks the areas from the turbine database (nothing is downloaded yet)
   2. scan_area  runs the normal screen (windrunner_strip_finder.py) on each area
   3. merge()    puts the sites in one list, flattest first, at least 5 km apart
-  4. the ground, soil, road and land checks on the best ones (--check, 40 by default)
+  4. the ground, soil, road, land, airspace and water checks on the best ones (--check, 40 by default)
+  5. rank_buildable() numbers the checked sites by how few problems the checks found
 Maps are cached in places/, so a second run takes a few minutes, and a stopped run carries on where it was.
 
-Outputs: scans/<state>_sites.csv and scans/<state>_sites.png
+Outputs: scans/<state>_sites.csv (with "problems" and "build_rank") and scans/<state>_sites.png
 
 LIMITS
   An area that fails twice (no internet) is listed at the end, not hidden: run it again to fill it in.
@@ -41,14 +42,19 @@ OUT_DIR = "scans"
 AT_ONCE = 4                         # areas processed at the same time; each needs about 1 GB of memory
 SITES_PER_AREA = 100                # more than fit in one area, so nothing is cut off before merging
 SITES_CHECKED = 40
-LABEL_SPACING_KM = 40               # on the map
+MOST_BUILDABLE = 10                 # numbered on the map
+LABEL_SPACING_KM = 40               # numbered sites closer than this share one label, so labels don't overlap
 TRIES = 2
 EDGE_KM = w.MAX_DIST_TO_TURBINE_M / 1000 + 1.5      # a turbine's surroundings, plus half a strip
 CORE_W_KM = place.BOX_WIDTH_KM - 2 * EDGE_KM        # turbines inside this middle part have all of that on the map
 CORE_H_KM = place.BOX_HEIGHT_KM - 2 * EDGE_KM
 CHECK_COLUMNS = ["ground_p95_slope_pct", "ground_earthwork_m3", "ground_check", "soil_main", "soil_wet_pct",
                  "soil_unsurveyed_pct", "soil_check", "soil_weak_pct", "soil_strength", "roads_crossing", "road_check",
-                 "land_managers", "land_check"]
+                 "land_managers", "land_check", "airspace_notes", "airspace_check", "flood_check", "wetlands"]
+# What each check says when it found nothing wrong. Anything else, "no data" too, counts as a problem:
+# a site nobody could check isn't as ready as one that passed.
+GOOD = {"ground_check": "flat", "soil_check": "dry", "soil_strength": "firm", "road_check": "no mapped road",
+        "airspace_check": "clear", "flood_check": "outside", "wetlands": "none mapped"}
 
 
 # ============================================================================= WHICH AREAS TO LOAD
@@ -104,20 +110,25 @@ def scan_area(center):
 
 
 def check_area(job):
-    """The ground, soil, road and land checks of one area's chosen sites: {rank: the CHECK_COLUMNS}."""
+    """All the checks of one area's chosen sites: {rank: the CHECK_COLUMNS}."""
+    import airspace
     import ground_check as gc
     import land
     import roads
     import soil
+    import water
     from pyproj import Transformer
     center, sites = job
     place.use(center)
     to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     result = {}
-    for s, soils, road, owner in zip(sites, soil.check_sites(sites), roads.check_sites(sites), land.check_sites(sites)):
+    found = zip(*(check.check_sites(sites) for check in (soil, roads, land, airspace, water)))
+    for s, columns in zip(sites, found):
         m = gc.site_flatness(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat)
         ground = {"ground_p95_slope_pct": m["p95_slope_pct"], "ground_earthwork_m3": m["earthwork_m3"]} if m else {}
-        result[s["rank"]] = {**ground, "ground_check": gc.verdict(m), **soils, **road, **owner}
+        result[s["rank"]] = {**ground, "ground_check": gc.verdict(m)}
+        for c in columns:
+            result[s["rank"]].update(c)
     return result
 
 
@@ -179,7 +190,7 @@ def merge(sites, lon, lat, min_km=w.MIN_SEPARATION_M / 1000):
 
 
 def check_best(sites, how_many):
-    """Add the ground and soil checks to the first how_many sites. Returns the failures."""
+    """Add all the checks to the first how_many sites. Returns the failures."""
     by_area = {}
     for s in sites[:how_many]:
         by_area.setdefault((s["area_lat"], s["area_lon"]), []).append(s)
@@ -190,22 +201,43 @@ def check_best(sites, how_many):
     return failed
 
 
+def problems(site):
+    """What the checks found wrong with a checked site, e.g. ["soil_strength: weak", "road_check: road crosses"]."""
+    return [f"{column}: {site[column]}" for column, good in GOOD.items() if site[column] != good]
+
+
+def rank_buildable(sites):
+    """Number the checked sites 1, 2, ... by how few problems the checks found, then by the screen's rank."""
+    checked = [s for s in sites if s["ground_check"] is not None]
+    for s in sites:
+        s["problems"] = "; ".join(problems(s)) if s in checked else None
+        s["build_rank"] = None
+    by_problems = sorted(checked, key=lambda s: (len(problems(s)), s["rank"]))
+    for n, s in enumerate(by_problems, 1):
+        s["build_rank"] = n
+
+
 def save_map(sites, lon, lat, state, path):
-    """Every turbine and site in the state, with the sites that passed both checks standing out."""
+    """Every turbine and site in the state, with the most buildable checked sites numbered."""
     import matplotlib.pyplot as plt
-    good = [s for s in sites if s["ground_check"] == "flat" and s["soil_check"] == "dry"]
-    others = [s for s in sites if s not in good]
+    best = sorted((s for s in sites if s["build_rank"] and s["build_rank"] <= MOST_BUILDABLE),
+                  key=lambda s: s["build_rank"])
+    others = [s for s in sites if s not in best]
     fig, ax = plt.subplots(figsize=(10, 8))
     ax.scatter(lon, lat, s=3, c="0.7", label=f"{len(lon):,} turbines")
     ax.scatter([s["lon"] for s in others], [s["lat"] for s in others], s=22, facecolors="none",
-               edgecolors="tab:blue", label=f"{len(others)} sites not checked, or flagged by a check")
-    ax.scatter([s["lon"] for s in good], [s["lat"] for s in good], s=34, c="tab:blue",
-               label=f"{len(good)} sites flat and dry in both checks")
-    labeled = []
-    for s in good:                  # the best one of each cluster: more labels would cover each other
-        if not labeled or km_between(s["lon"], s["lat"], *zip(*labeled)).min() > LABEL_SPACING_KM:
-            labeled.append((s["lon"], s["lat"]))
-            ax.annotate(f"#{s['rank']}", labeled[-1], xytext=(6, 4), textcoords="offset points", fontweight="bold")
+               edgecolors="tab:blue", label=f"{len(others)} other sites")
+    ax.scatter([s["lon"] for s in best], [s["lat"] for s in best], s=34, c="tab:red",
+               label=f"the {len(best)} with the fewest problems in the checks, numbered")
+    labels = []                     # [lon, lat, [numbers]], one per cluster of numbered sites
+    for s in best:
+        near = [k for k in labels if km_between(s["lon"], s["lat"], [k[0]], [k[1]])[0] < LABEL_SPACING_KM]
+        if near:
+            near[0][2].append(s["build_rank"])
+        else:
+            labels.append([s["lon"], s["lat"], [s["build_rank"]]])
+    for x, y, numbers in labels:
+        ax.annotate(", ".join(map(str, numbers)), (x, y), xytext=(6, 4), textcoords="offset points", fontweight="bold")
     ax.set_aspect(1 / np.cos(np.radians(float(np.mean(lat)))))
     ax.set_title(f"Airstrip sites near wind farms: {state}")
     ax.set_xlabel("Longitude")
@@ -230,15 +262,16 @@ def main():
     sites = merge([s for found, _ in done.values() for s in found], lon, lat)
     if not sites:
         raise SystemExit("No site passed every rule." if not failed else f"Nothing to save; failures: {failed}")
-    print(f"{len(sites)} sites. Checking the ground and soil under the best {min(args.check, len(sites))} ...")
+    print(f"{len(sites)} sites. Checking the best {min(args.check, len(sites))} ...")
     unchecked = check_best(sites, args.check)
+    rank_buildable(sites)
 
     os.makedirs(OUT_DIR, exist_ok=True)
     out = os.path.join(OUT_DIR, f"{region}_sites")
     pd.DataFrame(sites).to_csv(out + ".csv", index=False)
     save_map(sites, lon, lat, region, out + ".png")
-    good = sum(s["ground_check"] == "flat" and s["soil_check"] == "dry" for s in sites)
-    print(f"Saved {out}.csv and .png: {len(sites)} sites, {good} of the checked ones flat and dry")
+    clean = sum(s["problems"] == "" for s in sites)
+    print(f"Saved {out}.csv and .png: {len(sites)} sites, {clean} of the checked ones with no problems found")
     for n, why in failed:
         print(f"  NOT SCANNED: the area around {centers[n]} ({why})")
     for n, (_, missing) in done.items():

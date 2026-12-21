@@ -36,6 +36,9 @@ the real world; an LLM layer reads every result through one data layer; decision
 | `soil.py` | A second look at every site, from USDA's live soil survey: the main soil under the strip, a "wet" flag if more than 5% of it floods or ponds, and a "weak" flag if more than 5% is rated very limited for unpaved roads. Satellite land cover can't see either. |
 | `roads.py` | A third look at every site: does a road mapped on OpenStreetMap cross the strip? Satellite land cover misses most gravel roads. |
 | `land.py` | Who manages the land under each strip, from USGS's PAD-US: state, federal, tribal... or private if it isn't listed. |
+| `airspace.py` | Is the strip within 8 km of an airport, or under airspace that reaches the ground? From the FAA's public airspace data. |
+| `water.py` | Is the strip in FEMA's 1%-a-year flood zone, or on a wetland mapped by Fish and Wildlife? Either means a permit. |
+| `map_service.py` | Asks a public map service what lies under a strip, with a cache. The land, airspace and water checks share it. |
 | `photo_check.py` | Experimental, not part of the pipeline: an image model reads close-up aerial photos of each strip for roads, fences, gullies and buildings. Its score is below. |
 | `place.py` | Where the screen looks: Limon by default, or any town or coordinates in the lower 48 states. Works out the area, the map projection and a folder for that place's results. |
 | `scan_state.py` | Runs the screen over every wind farm in one or more states and ranks all the sites in one list. |
@@ -118,6 +121,7 @@ clay, so a real strip there would need a gravel base or a paved surface. The ful
    Then `python ground_check.py` adds a bare-earth "flat / rough" check of each site to the CSV.
    Then `python soil.py` adds a "dry / wet" check from the USDA soil survey.
    Then `python roads.py` adds a "road crosses" check from OpenStreetMap, and `python land.py` says who manages the land.
+   Then `python airspace.py` looks for nearby airports and airspace, and `python water.py` for flood zones and wetlands.
    **Another place:** `python run_all.py --place "Sweetwater, TX"` (or `"32.47,-100.41"`) screens a Limon-sized area around
    any place in the lower 48 states, with the nearest airport's winds, and saves to `places/`. The site report, digital thread,
    Ask agent and app work there too; the agent tuner and surrogate model run for Limon only. The app's sidebar picks the place.
@@ -272,6 +276,21 @@ Three more things the screen used to ignore:
   means one landlord to ask instead of several farmers.
 
 The app's check button and the whole-state scan run all of these too.
+
+## Airspace, flood zones and wetlands
+
+Three things that need someone's permission, each from a free public map service:
+
+- **Airspace.** Ranks 4 and 15 are within 8 km of Limon's own airport (LIC), so they'd share its traffic pattern.
+  No site is under airspace that reaches the ground. The check skips the Class E airspace that starts 700 or
+  1,200 ft up, because almost every place in the US has it.
+- **Flood zones.** Ranks 4 and 14 touch FEMA's zone A (the 1%-a-year flood area, not studied in detail). The
+  soil check rated both "dry": FEMA's line and USDA's soil survey don't always agree, and FEMA's line is the one a
+  county permit goes by.
+- **Wetlands.** 5 of the 15 touch a mapped wetland, mostly a creek channel ("Riverine") or a wet meadow. Filling
+  one needs a federal permit, so a person should look at the photo before counting a site out.
+
+None of these is a requirement in the digital thread, because each is a "go ask" flag, not a pass or fail.
 
 ## Wind and earthwork
 

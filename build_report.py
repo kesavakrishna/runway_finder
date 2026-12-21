@@ -96,7 +96,8 @@ def gis_headline():
             f"for a blocked approach")
     return (line + check_note("ground_check", "ground check") + check_note("soil_check", "soil check")
             + check_note("soil_strength", "soil strength") + check_note("road_check", "road check")
-            + check_note("land_check", "land"))
+            + check_note("land_check", "land") + check_note("airspace_check", "airspace")
+            + check_note("flood_check", "flood zone") + check_note("wetlands", "wetlands"))
 
 
 def check_note(column, name):
@@ -320,7 +321,8 @@ def surrogate_section():
 
 CAVEATS = """\
 - **A screening tool, not engineering.** 30 m elevation data, a simplified approach surface, a soil map
-  that shows flooding but not strength, and no land ownership data. Every site needs a proper survey.
+  and public maps of roads, land, airspace, flood zones and wetlands that miss things. Every site needs a
+  proper survey.
 - **Validated on a small sample.** 35 real runways and one study area. The flatness fix was chosen on
   those same runways, and the ground check flags sites the screen's 30 m data can't judge.
 - **LLM text is checked for invented numbers, not for reasoning.** The site report and the agent's

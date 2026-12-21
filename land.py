@@ -22,41 +22,21 @@ Run:
 
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor
 
+import map_service
 import place
-from aerial import runway_corners
-from ground_check import CACHE_DIR, CANDIDATES
 
 PADUS_URL = "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/Manager_Name/FeatureServer/0"
 PADUS_TIMEOUT_S = 60
-QUERIES_AT_ONCE = 4
 LAND_COLUMNS = ["land_managers", "land_check"]
 KINDS = {"FED": "federal", "STAT": "state", "TRIB": "tribal", "LOC": "local government", "DIST": "local government",
          "NGO": "nonprofit", "PVT": "private easement", "JNT": "joint", "UNK": "unknown manager"}
 
 
-def areas_under(x, y, angle_deg, length_m, to_lonlat):
+def areas_under(site, to_lonlat):
     """The PAD-US areas the strip overlaps: [{"Mang_Type": "STAT", "Mang_Name": "SLB", ...}, ...], cached."""
-    lon, lat = to_lonlat.transform(x, y)
-    path = os.path.join(place.path(CACHE_DIR), f"land_{lon:.5f}_{lat:.5f}_{round(angle_deg)}_{round(length_m)}.json")
-    if not os.path.exists(path):
-        import requests
-        corners = [list(to_lonlat.transform(*c)) for c in runway_corners(x, y, angle_deg, length_m)]
-        shape = {"rings": [corners + corners[:1]], "spatialReference": {"wkid": 4326}}
-        r = requests.post(PADUS_URL + "/query", timeout=PADUS_TIMEOUT_S, data={
-            "geometry": json.dumps(shape), "geometryType": "esriGeometryPolygon", "inSR": 4326,
-            "spatialRel": "esriSpatialRelIntersects", "outFields": "Mang_Type,Mang_Name,Unit_Nm",
-            "returnGeometry": "false", "f": "json"})
-        r.raise_for_status()
-        reply = r.json()
-        if "error" in reply:                      # Esri reports errors inside an "OK" reply
-            raise OSError(f"PAD-US: {reply['error'].get('message')}")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump([a["attributes"] for a in reply["features"]], f)
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return map_service.features_under(PADUS_URL, "Mang_Type,Mang_Name,Unit_Nm", "land",
+                                      *map_service.strip(site, to_lonlat))
 
 
 def manager_names():
@@ -84,29 +64,13 @@ def summarize(areas, names):
 
 def check_sites(sites):
     """The LAND_COLUMNS for each site (a list of dicts with x, y, angle_deg, strip_length_m)."""
-    from pyproj import Transformer
-    to_lonlat = Transformer.from_crs(place.UTM_CRS, "EPSG:4326", always_xy=True)
     names = manager_names()
-    with ThreadPoolExecutor(QUERIES_AT_ONCE) as pool:
-        found = pool.map(lambda s: areas_under(s["x"], s["y"], s["angle_deg"], s["strip_length_m"], to_lonlat), sites)
-        return [summarize(areas, names) for areas in found]
+    return [summarize(areas, names) for areas in map_service.each_site(areas_under, sites)]
 
 
 def main():
     """Add the land columns to the screen's table (replacing them if they're already there)."""
-    import pandas as pd
-    import requests
-    path = place.path(CANDIDATES)
-    df = pd.read_csv(path).drop(columns=LAND_COLUMNS, errors="ignore")
-    try:
-        found = check_sites(df.to_dict("records"))
-    except (requests.RequestException, OSError) as e:
-        raise SystemExit(f"The PAD-US service isn't answering ({type(e).__name__}). Nothing was changed; "
-                         "run python land.py again later.") from None
-    df = df.join(pd.DataFrame(found, columns=LAND_COLUMNS, index=df.index))
-    df.to_csv(path, index=False)
-    print(df[["rank"] + LAND_COLUMNS].to_string(index=False))
-    print(f"Land check of {len(df)} sites: {df['land_check'].value_counts().to_dict()}. Saved {path}")
+    map_service.add_columns(LAND_COLUMNS, check_sites, "PAD-US")
 
 
 if __name__ == "__main__":

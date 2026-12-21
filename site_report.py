@@ -76,6 +76,12 @@ road_check            "road crosses" if a road on OpenStreetMap crosses the stri
                       (farm tracks are often unmapped, so that doesn't promise there's no road)
 land_managers         who manages the public or protected land under the strip (USGS PAD-US), if any
 land_check            "private" if PAD-US lists none, else the kind of manager: "state", "federal", ...
+airspace_notes        the airports within 8 km and the airspace reaching the ground that the strip is under
+airspace_check        "clear", or "near an airport", "controlled airspace", "special use airspace" (FAA data)
+flood_check           "outside" FEMA's 1%-a-year flood zone, "in flood zone AE" (its zones), "not studied"
+                      (FEMA zone D) or "not mapped" (no FEMA map there)
+wetlands              kinds of wetland on the National Wetlands Inventory the strip touches, or "none mapped"
+                      (the map includes stock ponds and ditches, so a person should look)
 """
 
 # Giving the model the known limits up front means its "What this screen cannot tell us" section
@@ -92,7 +98,10 @@ LIMITATIONS = """\
 - The approach check covers turbines, power lines mapped on OpenStreetMap (most heights assumed) and
   obstacles the FAA lists. Unmapped lines and short obstacles the FAA doesn't list are missed.
 - land_check says who manages public land; it can't name private owners (that needs county records).
-- No official flood zones, wetlands or airspace data yet.
+- airspace_check looks for airports within 8 km and airspace reaching the ground; it isn't an FAA
+  airspace review, which every new airstrip needs (FAA Form 7480-1).
+- flood_check and wetlands come from FEMA's and Fish and Wildlife's maps; many rural counties have no
+  FEMA map, and a mapped wetland needs a person to confirm it.
 - Runway orientation was chosen for flatness, not for prevailing winds.
 - The approach-surface dimensions are approximate, not the exact FAA Part 77 values.
 - The earthwork figure is a rough comparison between sites, not a design or a cost.
@@ -204,6 +213,13 @@ def check_facts(df):
         facts.append(f"- sites with a mapped road across the strip: {group(df[df['road_check'] == 'road crosses'])}.")
     if "land_check" in df.columns:
         facts.append(f"- sites on public or protected land (not private): {group(df[df['land_check'] != 'private'])}.")
+    if "airspace_check" in df.columns:
+        facts.append(f"- sites near an airport or under airspace: {group(df[df['airspace_check'] != 'clear'])}.")
+    if "flood_check" in df.columns:
+        in_zone = df["flood_check"].fillna("").str.startswith("in flood zone")
+        facts.append(f"- sites in FEMA's 1% flood zone: {group(df[in_zone])}.")
+    if "wetlands" in df.columns:
+        facts.append(f"- sites touching a mapped wetland: {group(df[df['wetlands'] != 'none mapped'])}.")
     return facts
 
 
@@ -225,7 +241,7 @@ def build_messages(df, settings, notes, section=SECTIONS[0], checked_claims=""):
             "ground_p95_slope_pct", "ground_earthwork_m3",
             "ground_check", "soil_main", "soil_wet_pct", "soil_unsurveyed_pct", "soil_check",
             "soil_weak_pct", "soil_strength", "roads_crossing", "road_check", "land_managers", "land_check",
-            "lat", "lon"]
+            "airspace_notes", "airspace_check", "flood_check", "wetlands", "lat", "lon"]
     # lat/lon rounded to 5 decimals (about 1 m): precise enough, with fewer digits to copy wrongly.
     table = df[[c for c in cols if c in df.columns]].round({"lat": 5, "lon": 5}).to_csv(index=False)
     user = (f"Ranked candidate sites (CSV):\n{table}\n"

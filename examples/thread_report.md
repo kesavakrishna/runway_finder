@@ -4,7 +4,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 ## Summary
 
-12 requirements: 9 OK, 3 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
+13 requirements: 10 OK, 3 need attention (section 7). The screen, run with settings taken from the model, found 15 site(s).
 
 ## 1. Requirements quality
 
@@ -22,11 +22,12 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-010 | none |
 | REQ-011 | none |
 | REQ-012 | none |
+| REQ-013 | none |
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall have a drainage capacity of at least [TBD: what must be decided] and be located within [TBD: what must be decided] of existing roads. _(Rewritten to use 'shall' and replace vague terms ('adequate', 'reasonably close') with measurable TBD placeholders. The original 'and' is kept within a single requirement statement to preserve both aspects while maintaining singularity and verifiability.)_
-- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum pavement strength of [TBD: what must be decided] and a load-bearing capacity of [TBD: what must be decided]. _(Rewritten to replace vague term 'suitable' with specific, quantifiable engineering criteria. 'Shall' states the obligation, and TBD placeholders indicate values to be decided rather than invented.)_
+- **REQ-008**: The airstrip shall be located within [TBD: maximum distance] of existing roads and shall have drainage capacity of at least [TBD: minimum flow rate]. _(Original requirement combined two criteria with 'and'; rewritten as single measurable statement using 'shall' with TBD placeholders for distance and flow rate.)_
+- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum surface bearing capacity of [TBD: minimum bearing capacity] and a surface condition rating of [TBD: minimum rating]. _(Vague term 'suitable' replaced with measurable criteria; TBD placeholders for required specifications.)_
 
 ## 2. Model validation (model vs. requirement text vs. code)
 
@@ -57,10 +58,11 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-010 | PASS | 15/15 sites meet strip.windCoveragePct >= 95 |
 | REQ-011 | PASS (by design) | enforced by screen setting derived from REQ-011; every reported site satisfies it |
 | REQ-012 | PASS | 15/15 sites meet strip.floodSoilPct <= 5 |
+| REQ-013 | PASS | 15/15 sites meet approach.obstaclePenetrations == 0 |
 
 ## 5. Test cases
 
-22 accepted test case(s), saved in test_cases.json.
+24 accepted test case(s), saved in test_cases.json.
 
 ## 6. Traceability matrix
 
@@ -78,6 +80,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 | REQ-010 | Wind alignment | WindCoverage | candidateSite.strip | - | PASS | 2 | **OK** |
 | REQ-011 | Rough area allowance | RoughAreaAllowance | candidateSite.strip | allow_rough_pct | PASS (by design) | 2 | **OK** |
 | REQ-012 | Flood-prone soil | FloodSoilLimit | candidateSite.strip | allow_wet_pct | PASS | 2 | **OK** |
+| REQ-013 | Clear approach: other obstacles | ClearApproachObstacles | candidateSite.approach | - | PASS | 2 | **OK** |
 
 ## 7. What needs attention
 

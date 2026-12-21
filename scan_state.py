@@ -3,6 +3,7 @@ Scan a whole state for airstrip sites, instead of one area at a time.
 
   python scan_state.py CO          # two-letter state code
   python scan_state.py CO --check 40
+  python scan_state.py CO KS TX    # several states as one region, with one list and one map
 
 WHY IT'S FAST ENOUGH
   A site must be within 10 km of a wind turbine, so most of a state never needs downloading. The scan lays
@@ -51,16 +52,17 @@ CHECK_COLUMNS = ["ground_p95_slope_pct", "ground_earthwork_m3", "ground_check", 
 
 
 # ============================================================================= WHICH AREAS TO LOAD
-def state_turbines(state):
-    """Longitude and latitude of every turbine in the state, from the USGS CSV."""
+def state_turbines(states):
+    """Longitude and latitude of every turbine in the states (a list of codes), from the USGS CSV."""
     import pandas as pd
     files = sorted(glob.glob("uswtdb*.csv"))
     if not files:
         raise SystemExit("Scanning a state needs the USGS turbine CSV (see README.md, step 1).")
     df = pd.read_csv(files[-1], usecols=["xlong", "ylat", "t_state"])
-    df = df[df["t_state"] == state]
-    if df.empty:
-        raise SystemExit(f"No wind turbines in {state!r}; use a two-letter state code, like CO.")
+    missing = sorted(set(states) - set(df["t_state"]))
+    if missing:
+        raise SystemExit(f"No wind turbines in {', '.join(missing)}; use two-letter state codes, like CO.")
+    df = df[df["t_state"].isin(states)]
     return df["xlong"].to_numpy(float), df["ylat"].to_numpy(float)
 
 
@@ -217,12 +219,13 @@ def save_map(sites, lon, lat, state, path):
 def main():
     import pandas as pd
     ap = argparse.ArgumentParser()
-    ap.add_argument("state", type=str.upper, help="two-letter state code, like CO")
+    ap.add_argument("states", type=str.upper, nargs="+", help="two-letter state codes, like CO KS")
     ap.add_argument("--check", type=int, default=SITES_CHECKED, help="how many of the best sites to check")
     args = ap.parse_args()
-    lon, lat = state_turbines(args.state)
+    region = "-".join(args.states)
+    lon, lat = state_turbines(args.states)
     centers = cover(lon, lat)
-    print(f"{args.state}: {len(lon):,} turbines, covered by {len(centers)} areas")
+    print(f"{region}: {len(lon):,} turbines, covered by {len(centers)} areas")
     done, failed = scan(centers)
     sites = merge([s for found, _ in done.values() for s in found], lon, lat)
     if not sites:
@@ -231,9 +234,9 @@ def main():
     unchecked = check_best(sites, args.check)
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    out = os.path.join(OUT_DIR, f"{args.state}_sites")
+    out = os.path.join(OUT_DIR, f"{region}_sites")
     pd.DataFrame(sites).to_csv(out + ".csv", index=False)
-    save_map(sites, lon, lat, args.state, out + ".png")
+    save_map(sites, lon, lat, region, out + ".png")
     good = sum(s["ground_check"] == "flat" and s["soil_check"] == "dry" for s in sites)
     print(f"Saved {out}.csv and .png: {len(sites)} sites, {good} of the checked ones flat and dry")
     for n, why in failed:

@@ -35,27 +35,27 @@ Every pick is measured again with USGS 3DEP bare-earth elevation (10 m, averaged
 | Rule | Sites picked | As flat as a real runway | Roughest 5% of squares, worst pick % |
 |---|---|---|---|
 | Before (every square <= 1.5%) | 4 | 4/4 (100%) | 1.18 |
-| After (smoothed, 5% may be rough) | 15 | 12/15 (80%) | 2.97 |
+| After (smoothed, 5% may be rough) | 15 | 11/15 (73%) | 2.97 |
 
 Every pick under the new rule:
 
 | Rank | Screen's end-to-end % | 3DEP median square % | 3DEP roughest 5% % | 3DEP end-to-end % | As flat as a real runway |
 |---|---|---|---|---|---|
 | 1 | 0.19 | 0.54 | 1.01 | 0.16 | yes |
-| 2 | 0.265 | 0.51 | 1.07 | 0.31 | yes |
-| 3 | 0.257 | 0.68 | 1.31 | 0.27 | yes |
+| 2 | 0.33 | 0.44 | 1.49 | 0.29 | yes |
+| 3 | 0.371 | 0.49 | 0.93 | 0.42 | yes |
 | 4 | 0.422 | 0.94 | 2.31 | 0.56 | **no** |
-| 5 | 0.382 | 0.58 | 1.17 | 0.4 | yes |
+| 5 | 0.229 | 0.6 | 1.18 | 0.28 | yes |
 | 6 | 0.212 | 0.72 | 1.32 | 0.22 | yes |
-| 7 | 0.292 | 0.64 | 1.05 | 0.38 | yes |
+| 7 | 0.42 | 0.65 | 1.35 | 0.41 | yes |
 | 8 | 0.055 | 1.43 | 2.97 | 0.13 | **no** |
 | 9 | 0.452 | 0.6 | 0.98 | 0.47 | yes |
 | 10 | 0.454 | 0.56 | 1.11 | 0.54 | yes |
-| 11 | 0.537 | 0.7 | 1.18 | 0.36 | yes |
-| 12 | 0.602 | 0.74 | 1.04 | 0.63 | yes |
-| 13 | 0.387 | 0.7 | 1.4 | 0.45 | yes |
-| 14 | 0.143 | 0.88 | 2.22 | 0.12 | **no** |
-| 15 | 0.508 | 0.83 | 1.55 | 0.5 | yes |
+| 11 | 0.602 | 0.74 | 1.04 | 0.63 | yes |
+| 12 | 0.387 | 0.7 | 1.4 | 0.45 | yes |
+| 13 | 0.143 | 0.88 | 2.22 | 0.12 | **no** |
+| 14 | 0.465 | 1.21 | 1.91 | 0.6 | **no** |
+| 15 | 0.475 | 0.77 | 1.51 | 0.49 | yes |
 
 ## Every runway tested
 

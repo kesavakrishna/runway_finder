@@ -184,7 +184,7 @@ buildings). That fix is now a requirement in the model (REQ-011), and REQ-002 sa
 | West Texas runways accepted (terrain only) | 9/39 | 20/39 |
 | **All four regions: only runways that meet the rule on bare-earth data** | **24/45** | **44/45** |
 | Sites picked near Limon | 4 | 15 |
-| Picks as flat as a typical real runway | 4/4 | 12/15 |
+| Picks as flat as a typical real runway | 4/4 | 11/15 |
 
 **Does the rule work outside the plains?** The last row answers that. Iowa and Texas accept fewer real runways,
 but mostly because those runways are steeper than the WindRunner's limit: small airports may go up to 2%. Counting
@@ -238,11 +238,12 @@ photos, 3 per strip, in `photo_labels.json`), and those labels scored two ways o
 | OpenStreetMap (`roads.py`) | 8 of 12 | 1 of 24 | not mapped | not checked |
 | Image model, Qwen2.5-VL 7B on a laptop (`photo_check.py`) | 6 of 12 | 0 | 0 of 5 | 1 of 2 |
 
-`roads.py` is now part of the pipeline: 7 of the 15 Limon sites have a mapped road across them, among them a
-highway across site 11. It misses unmapped farm tracks, so "no mapped road" isn't "no road".
+The photos are of the 15 sites on the list before power lines were checked (one had a highway across it).
+`roads.py` is now part of the pipeline: on the current list, 11 of the 15 Limon sites have a mapped road across
+them, mostly gravel county roads and farm tracks. It misses unmapped tracks, so "no mapped road" isn't "no road".
 
-The image model is right when it says yes, but it misses too much to trust a "nothing seen": it called site
-7, crossed by a creek and a road junction, clean. So it stays out of the pipeline. To try another model:
+The image model is right when it says yes, but it misses too much to trust a "nothing seen": it called a strip
+crossed by a creek and a road junction clean. So it stays out of the pipeline. To try another model:
 
 ```
 ollama pull qwen2.5vl:7b
@@ -252,6 +253,22 @@ python photo_check.py --score                                     # NVIDIA's 120
 
 Each model's answers are cached and scored separately. The labels were made before any model answered, but
 a person should check them before anyone relies on the score.
+
+## Power lines, soil strength and land
+
+Three more things the screen used to ignore:
+
+- **Power lines and towers in the approach (REQ-013).** The approach check now counts power lines mapped on
+  OpenStreetMap (about 28,000 points every 30 m around Limon, most with an assumed height of 35 m) and the 61
+  towers and masts the FAA lists nearby, as well as turbines. It skipped 98 blocked spots instead of 66, and 6 of
+  the old 15 sites changed: three had a transmission line in the approach, one an FAA-listed obstacle, and two
+  lost their place to new sites within 5 km of them.
+- **Soil strength.** 13 of the 15 strips are "firm"; rank 3 (6% weak) and rank 15 (91%, almost all on soil USDA
+  rates very limited for unpaved roads) are "weak".
+- **Who manages the land.** 13 are private; ranks 6 and 8 are on Colorado State Land Board trust land, which
+  means one landlord to ask instead of several farmers.
+
+The app's check button and the whole-state scan run all of these too.
 
 ## Wind and earthwork
 

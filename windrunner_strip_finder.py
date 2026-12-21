@@ -199,7 +199,7 @@ def turbines_from_api(box):
     """Turbines inside box (lo_x, lo_y, hi_x, hi_y) from the USGS online API."""
     import requests
     lo_x, lo_y, hi_x, hi_y = box
-    url = "https://eersc.usgs.gov/api/uswtdb/v1/turbines"
+    url = "https://energy.usgs.gov/api/uswtdb/v1/turbines"
     params = [("xlong", f"gte.{lo_x}"), ("xlong", f"lte.{hi_x}"),
               ("ylat", f"gte.{lo_y}"), ("ylat", f"lte.{hi_y}")]
     r = requests.get(url, params=params, timeout=API_TIMEOUT_S)

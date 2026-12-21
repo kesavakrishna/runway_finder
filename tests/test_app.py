@@ -40,6 +40,11 @@ class App(unittest.TestCase):
         self.assertEqual(len(failing), 1)
         self.assertIn("REQ-005", failing[0])
 
+    def test_the_sites_still_show_when_the_wind_data_did_not_download(self):
+        with mock.patch("windrunner_strip_finder.add_wind_coverage"):          # what a failed download leaves
+            self.app.slider(key="min_turbine_clearance_m").set_value(950).run()
+        self.assertFalse(self.app.exception)
+
     def test_ignoring_soil_fails_req_012(self):
         self.app.slider(key="allow_wet_pct").set_value(100).run()
         failing = [line for line in self.panel() if "FAIL" in line]

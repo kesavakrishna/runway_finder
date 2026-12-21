@@ -81,6 +81,12 @@ catches it, and approve or reject proposed lessons. **Validation**: the before/a
 whole-state scans, on a map and in a table, filtered by state or by problem ("hide every site a road crosses"),
 with every check of any one site. Run `run_all.py` once first; the Ask and Review tabs need the LLM key.
 
+**Put it online (free):** on [Streamlit Community Cloud](https://share.streamlit.io), sign in with GitHub,
+choose *Create app*, pick this repository, branch `main` and file `app.py`, and Python 3.13 under *Advanced
+settings*. To turn on the Ask and Review tabs, add `NVIDIA_API_KEY = "nvapi-..."` under *Secrets*. Nothing else is
+needed: without the turbine CSV, the app downloads Limon's turbines from the USGS, and the Scans tab shows the
+eight-state sample. The first visit takes about 3 minutes while the maps download; after that it's quick.
+
 ## Run everything with one command
 
 ```

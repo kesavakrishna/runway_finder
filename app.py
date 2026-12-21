@@ -149,7 +149,8 @@ def screen_tab():
         st.metric("Sites found", stats["n_sites"])
         requirements_panel(stats["settings"], sites)
     if sites:
-        table = pd.DataFrame(sites)[SITE_COLUMNS].join(check_columns(sites))
+        # reindex, not [...]: a column whose data didn't download (wind, say) shows blank instead of crashing
+        table = pd.DataFrame(sites).reindex(columns=SITE_COLUMNS).join(check_columns(sites))
         st.dataframe(table, hide_index=True)
         aerial_photo(sites)
 
@@ -334,8 +335,18 @@ def scan_filters(sites):
     return sites
 
 
+def use_cloud_secret():
+    """Streamlit Cloud keeps the LLM key in st.secrets, while llm.py reads it from the environment."""
+    from streamlit.errors import StreamlitSecretNotFoundError
+    try:
+        os.environ.setdefault("NVIDIA_API_KEY", st.secrets["NVIDIA_API_KEY"])
+    except (KeyError, StreamlitSecretNotFoundError):      # on a laptop: the key is in .env, or there's none
+        pass
+
+
 def main():
     st.set_page_config(page_title="WindRunner airstrip screen", layout="wide")
+    use_cloud_secret()
     place_sidebar()
     st.title("WindRunner airstrip screen")
     st.caption(f"The area around {place.NAME}")

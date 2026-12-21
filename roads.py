@@ -35,7 +35,8 @@ import windrunner_strip_finder as w
 from ground_check import CANDIDATES
 
 OVERPASS_URLS = ("https://overpass-api.de/api/interpreter",
-                 "https://overpass.private.coffee/api/interpreter")     # a mirror, for when the first is busy
+                 "https://overpass.private.coffee/api/interpreter",     # mirrors, for when the first is busy or down
+                 "https://maps.mail.ru/osm/tools/overpass/api/interpreter")
 OVERPASS_TIMEOUT_S = 120
 OVERPASS_ROUNDS = 3
 OVERPASS_WAIT_S = 20           # the free servers ask busy users to back off

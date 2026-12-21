@@ -188,7 +188,24 @@ def ranking_facts(df):
         order = ", ".join(str(r) for r in ordered["rank"])
         lines.append(f"- {what}: {low} is rank {first['rank']} ({first[col]:g}), {high} is rank "
                      f"{last['rank']} ({last[col]:g}). From {low} to {high}: ranks {order}.")
-    return "\n".join(lines + check_facts(df))
+    return "\n".join(lines + check_facts(df) + site_checks(df))
+
+
+# The verdict columns, in the words site_checks uses for them.
+VERDICTS = {"ground_check": "ground", "soil_check": "soil", "soil_strength": "soil strength", "road_check": "road",
+            "land_check": "land", "airspace_check": "airspace", "flood_check": "FEMA flood", "wetlands": "wetlands"}
+
+
+def site_checks(df):
+    """
+    Every check's verdict for each site, one line per site. With 8 checks across 30 columns the LLM
+    mixed up sites (it gave one site's soil to another), so it is handed each site's line instead.
+    """
+    present = [c for c in VERDICTS if c in df.columns]
+    if not present:
+        return []
+    return ["- each site's check results (copy these words; don't read them across the table):"] + [
+        f"  rank {row['rank']}: " + "; ".join(f"{VERDICTS[c]}: {row[c]}" for c in present) for _, row in df.iterrows()]
 
 
 def check_facts(df):

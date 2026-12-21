@@ -26,8 +26,8 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall be located within [TBD: maximum distance] of existing roads and shall have drainage capacity of at least [TBD: minimum flow rate]. _(Original requirement combined two criteria with 'and'; rewritten as single measurable statement using 'shall' with TBD placeholders for distance and flow rate.)_
-- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum surface bearing capacity of [TBD: minimum bearing capacity] and a surface condition rating of [TBD: minimum rating]. _(Vague term 'suitable' replaced with measurable criteria; TBD placeholders for required specifications.)_
+- **REQ-008**: The airstrip shall be located within [TBD: maximum allowable distance] of existing roads and shall provide a minimum drainage capacity of [TBD: required flow rate]. _(Original requirement combined proximity and drainage; rewritten as single measurable statement with [TBD] placeholders for unknown quantitative criteria.)_
+- **REQ-009**: The airstrip surface shall have a minimum load-bearing capacity of [TBD: required strength] and a minimum width of [TBD: required width] for WindRunner operations. _(Vague term 'suitable' replaced with measurable load and dimensional requirements; [TBD] placeholders for unknown quantitative criteria.)_
 
 ## 2. Model validation (model vs. requirement text vs. code)
 

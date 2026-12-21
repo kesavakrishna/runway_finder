@@ -1,6 +1,6 @@
 # WindRunner airstrip screen: project report
 
-_Built 2026-12-20 16:37 by `build_report.py` from the latest output of each step. The requirements and system model are illustrative, written for this demo; they are not Radia data._
+_Built 2026-12-20 23:34 by `build_report.py` from the latest output of each step. The requirements and system model are illustrative, written for this demo; they are not Radia data._
 
 A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could fit near the wind farms around Limon, Colorado; an LLM layer that writes about the results and tunes the screen; a small digital thread connecting requirements and a system model to the screen; and a machine-learning surrogate model trained on the screen's own runs.
 
@@ -8,9 +8,9 @@ A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could 
 
 | Step | What it does | Latest result |
 |---|---|---|
-| 1. GIS screen | finds flat, open runway sites near the turbines | 15 sites; mean slope 0.401 to 0.662%; 98 spots rejected for a blocked approach; ground check: 11 flat, 4 rough; soil check: 14 dry, 1 unsurveyed; soil strength: 13 firm, 2 weak; road check: 11 road crosses, 4 no mapped road; land: 13 private, 2 state |
+| 1. GIS screen | finds flat, open runway sites near the turbines | 15 sites; mean slope 0.401 to 0.662%; 98 spots rejected for a blocked approach; ground check: 11 flat, 4 rough; soil check: 14 dry, 1 unsurveyed; soil strength: 13 firm, 2 weak; road check: 11 road crosses, 4 no mapped road; land: 13 private, 2 state; airspace: 13 clear, 2 near an airport; flood zone: 13 outside, 2 in flood zone A; wetlands: 10 none mapped, 2 Riverine, 1 Freshwater Emergent Wetland, 1 Other, 1 Freshwater Emergent Wetland, Riverine |
 | 2. Site report (LLM) | the LLM writes an engineer-facing report; the code checks its numbers | written by the LLM; number check passed; comparison check flagged 1 wrong comparison(s) |
-| 3. Agent tuner (LLM) | the LLM proposes settings; the code runs each trial | 6 trials; picked trial 4 (15 sites); the pick meets every modeled requirement |
+| 3. Agent tuner (LLM) | the LLM proposes settings; the code runs each trial | 7 trials; picked trial 6 (11 sites); the pick meets every modeled requirement |
 | 4. Digital thread | requirements -> model -> screen -> verification -> tests -> traceability | 10 of 13 requirements OK; needs attention: REQ-003 (INCONSISTENT), REQ-008 (NEEDS REWRITE; GAP: not in model), REQ-009 (NEEDS REWRITE; GAP: not in model); 13 LLM-drafted tests accepted |
 | 5. Surrogate model (ML) | a fast ML estimate of the screen, trained on its real runs | trained on 150 real runs; R² 0.78, off by 3.7 sites on average; Max slope per 30 m square (%) matters most |
 | 6. Validation | the screen against real runways, and its picks against bare-earth heights | real runways accepted: 4/35 before the fix, 22/35 after (held-out runways: 45/65 after); picks as flat as a real runway: 4/4 before, 11/15 after |
@@ -19,7 +19,7 @@ A first-pass screen for where a 1,830 m (6,000 ft) semi-prepared airstrip could 
 
 ## 1. GIS screen: candidate sites
 
-_From `run_settings.json` (2026-12-20 16:04), `windrunner_candidates.csv` (2026-12-20 16:06), `windrunner_candidates.png` (2026-12-20 16:04)._
+_From `run_settings.json` (2026-12-20 23:02), `windrunner_candidates.csv` (2026-12-20 23:03), `windrunner_candidates.png` (2026-12-20 23:02)._
 
 **Settings used:**
 
@@ -63,37 +63,64 @@ _Cyan: candidate runways, numbered by flatness. Black dots: turbines. Light oran
 
 ## 2. Site report (written by the LLM)
 
-_From `site_report.md` (2026-12-20 16:13)._
+_From `site_report.md` (2026-12-20 23:34)._
 
 > Written by the LLM from the table above. The number check at the end confirms every number exists in the data, but not that each sentence uses it correctly (e.g. which site is steepest), so read the comparisons critically.
 
 #### Summary
-The mean slope ranking spans all 15 sites from 0.401% at rank 1 (flattest) to 0.662% at rank 15 (steepest), confirming that lower ranks consistently represent flatter ground across the full comparison set. Wind coverage at a 20‑knot crosswind limit ranges from 97.1% (rank 10) to 99.8% (rank 15), and 10 of the 15 sites pass both flat‑ground and dry‑soil checks (ranks 1, 2, 3, 5, 7, 9, 10, 11, 12, 15), verifying that top performance is distributed across the ranked dataset rather than dominated by a single site. Earthwork to grade the strip varies from 31,500 m³ (rank 6) to 249,300 m³ (rank 4), showing a nearly eightfold range across sites, and 4 sites (ranks 4, 8, 13, 14) are flagged as rough ground, requiring closer engineering review before reliance. Note that ground_check, soil_strength, and road_check are first‑screen indicators only; the data cannot replace detailed site surveys, bearing tests, or airspace assessments for final aerospace engineering decisions.
+Among the 15 ranked candidate sites, rank 1 achieves the flattest mean slope at 0.401%, a ranking verified against the full comparison set ordered from flattest to steepest (ranks 1 through 15). Wind coverage at a 20-knot crosswind limit ranges from 97.1% at rank 10 to 99.8% at rank 15, with rank 15 achieving the best coverage and rank 10 the least across the 15-site comparison. Ten of the 15 sites pass both flat-ground and dry-soil checks (ranks 1, 2, 3, 5, 7, 9, 10, 11, 12, 15), while four sites (ranks 4, 8, 13, 14) are flagged as rough ground, illustrating how the defined comparison scope reveals critical trade-offs between flatness and ground conditions. Note that this screen cannot assess bearing capacity or unmapped obstacles; engineering judgment and site-specific surveys are required beyond these ranked rankings.
 
 #### Site-by-site notes
 
-Rank 1 has the flattest mean slope at 0.401% and passes both the flat and dry checks, though its 2970 m distance to the nearest turbine is the second‑closest in the set. Rank 2 is nearly as flat at 0.469% and also passes both checks, but its mean slope is steeper than rank 1 and it has a road crossing the strip. Rank 3 is flat (0.498%) and passes the flat check, yet it is flagged for weak soil and has the farthest turbine distance at 9995 m. Rank 4 is marked rough by ground_check and has a mean slope of 0.5%, so it does not pass the flat check despite having no soil‑wet concerns. Rank 5 is flat and dry, but its mean slope of 0.512% is steeper than the top four, and it has a road crossing. Rank 6 is the lowest elevation at 1603.1 m and has the least earthwork (31 500 m³), yet 8% of its strip is unsurveyed soil and it sits on state land; it also has a road crossing. Rank 7 is flat and dry with a secondary road crossing, but its mean slope of 0.557% is higher than the leaders. Rank 8 has the second‑most earthwork (156 400 m³) and the roughest 5% ground slope (2.97%), and ground_check flags it as rough; it also sits on state land and has a service‑class road crossing. Rank 9 is flat and dry with the second‑highest elevation (1769.7 m) and a moderate mean slope of 0.578%, but it has a track road crossing. Rank 10 is the closest to a turbine (1006 m) and passes both flat and dry checks, yet its mean slope of 0.607% is among the steepest and its wind coverage is the lowest at 97.1%. Rank 11 is flat and dry with a mean slope of 0.619% and a road crossing, but its end‑to‑end grade of 0.602% is the largest in the set, making it the steepest grade. Rank 12 is the lowest elevation (1603.1 m) and passes both checks, but its mean slope of 0.622% is steep and it has a road crossing. Rank 13 is flagged as rough by ground_check and has a mean slope of 0.647%, exceeding the flat threshold. Rank 14 has a mean slope of 0.659% and is flagged rough; 5% of its strip is wet soil, the only site with that characteristic, and it has a road crossing. Rank 15 is flat and dry, passes both checks, but has the steepest mean slope at 0.662% and the weakest soil, with 91% of the strip rated wet.
+Rank 1 has a mean slope of 0.401%, the flattest of all 15 sites (computed: mean slope ranked flattest to steepest as ranks 1 through 15). Its end-to-end grade is 0.19%, elevation 1,649.4 m, nearest turbine 2,970 m, wind coverage 98.0%, ground check flat, soil dry, strength firm, no mapped road, private land, clear airspace, outside FEMA flood zone, and no mapped wetlands. It passes both the flat and dry ground checks. Screening based on available GIS data; on-site verification recommended.
 
-_(The model ran out of thinking room twice here, so this section was written with thinking off, which makes more mistakes. The checks below cover it like the rest.)_
+Rank 2 has a mean slope of 0.469%, the second flattest among the 15 sites (computed: mean slope order 1–15). End-to-end grade 0.33%, elevation 1,653.7 m, nearest turbine 9,123 m, wind coverage 99.4% (the best coverage of any site; computed: least-to-best wind coverage order starts with rank 10, 5, 14, 1, … making rank 2 7th best). Ground check flat, soil dry, strength firm, track road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 3 has a mean slope of 0.498% (third flattest; computed order 1–15), end-to-end grade 0.371%, elevation 1,643.7 m, and is the farthest from turbines at 9,995 m (computed: nearest turbine distance farthest is rank 3). Ground check flat, soil dry, soil strength weak (computed: weak soil ranks 3 and 15), road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 4 has mean slope 0.5% (fourth flattest; computed order 1–15), end-to-end grade 0.422%, elevation 1,652.2 m, nearest turbine 5,844 m, wind coverage 98.0%. The ground check flags this site as rough (computed: rough ground sites are ranks 4, 8, 13, 14). Soil dry, strength firm, no mapped road, private land, near an airport (computed: near-an-airport sites are ranks 4 and 15), in FEMA flood zone A (computed: flood zone sites are ranks 4 and 14), no mapped wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 5 mean slope 0.512% (fifth flattest; computed order 1–15), end-to-end grade 0.229%, elevation 1,686.6 m, nearest turbine 4,502 m, wind coverage 97.5% (computed: least covered to best coverage order starts with ranks 10, 5, 14, … making rank 5 the second-least-covered site). Ground check flat, soil dry, strength firm, road crosses, private land, clear airspace, outside flood zone, wetlands: Freshwater Emergent Wetland. Screening based on available GIS data; on-site verification recommended.
+
+Rank 6 mean slope 0.513% (sixth flattest; computed order 1–15), end-to-end grade 0.212%, elevation 1,685.1 m (second-lowest elevation; computed: lowest to highest elevation order starts with rank 12), nearest turbine 4,375 m, wind coverage 99.7% (high). Ground check flat, soil has 8% unsurveyed (computed: only rank 6 has unsurveyed soil), soil dry, strength firm, no mapped road, state land board, clear airspace, outside flood zone, wetlands: Other. Screening based on available GIS data; on-site verification recommended.
+
+Rank 7 mean slope 0.557% (seventh flattest; computed order 1–15), end-to-end grade 0.42%, elevation 1,669.6 m, nearest turbine 4,013 m, wind coverage 99.8% (computed: best coverage is rank 15, but rank 7 ranks 13th in the least-to-best order). Ground check flat, soil dry, strength firm, secondary road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 8 mean slope 0.574% (eighth flattest; computed order 1–15), end-to-end grade 0.055% (the smallest grade of any site; computed: smallest grade rank 8), elevation 1,730.9 m, nearest turbine 9,588 m, wind coverage 99.6%. Ground check rough (computed: rough sites include rank 8). Soil dry, strength firm, service/unclassified road crosses, state land board, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 9 mean slope 0.578% (ninth flattest; computed order 1–15), end-to-end grade 0.452%, elevation 1,769.7 m (the highest elevation of any site; computed: lowest to highest elevation order ends with rank 9), nearest turbine 7,270 m, wind coverage 99.7%. Ground check flat, soil dry, strength firm, track road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 10 mean slope 0.607% (tenth flattest; computed order 1–15), end-to-end grade 0.454%, elevation 1,621.9 m, nearest turbine 1,006 m (the closest to a turbine of any site; computed: closest turbine rank 10). Wind coverage 97.1% (computed: least covered to best starts with rank 10). Ground check flat, soil dry, strength firm, unclassified road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 11 mean slope 0.619% (eleventh flattest; computed order 1–15), end-to-end grade 0.602% (the largest grade of any site; computed: largest grade rank 11), elevation 1,664.7 m, nearest turbine 2,858 m, wind coverage 98.0%. Ground check flat, soil dry, strength firm, unclassified road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 12 mean slope 0.622% (twelfth flattest; computed order 1–15), end-to-end grade 0.387%, elevation 1,603.1 m (the lowest elevation of any site; computed: lowest elevation rank 12), nearest turbine 1,698 m (second-closest to a turbine; computed: closest turbine order starts with ranks 10, 12, …), wind coverage 99.6%. Ground check flat, soil dry, strength firm, unclassified road crosses, private land, clear airspace, outside flood zone, no wetlands. Screening based on available GIS data; on-site verification recommended.
+
+Rank 13 mean slope 0.647% (thirteenth flattest; computed order 1–15), end-to-end grade 0.143%, elevation 1,677.2 m, nearest turbine 1,943 m, wind coverage 99.8%. Ground check rough (computed: rough sites include rank 13). Soil dry, strength firm, tertiary road crosses, private land, clear airspace, outside flood zone, wetlands: Riverine. Screening based on available GIS data; on-site verification recommended.
+
+Rank 14 mean slope 0.659% (fourteenth flattest; computed order 1–15), end-to-end grade 0.465%, elevation 1,720.5 m, nearest turbine 8,748 m, wind coverage 97.5% (computed: least covered to best order has rank 14 third). Ground check rough (computed: rough sites include rank 14). Soil dry, strength firm, no mapped road, private land, in FEMA flood zone A (computed: flood zone sites are ranks 4 and 14), wetlands: Riverine. Screening based on available GIS data; on-site verification recommended.
+
+Rank 15 mean slope 0.662% (steepest of all 15 sites; computed: steepest rank 15), end-to-end grade 0.475%, elevation 1,645.7 m, nearest turbine 4,949 m, wind coverage 99.8% (the best wind coverage; computed: best coverage rank 15). Ground check flat, soil dry, soil strength weak (computed: weak soil ranks 3 and 15), road crosses, private land, near an airport (computed: near-an-airport sites are ranks 4 and 15), outside FEMA flood zone, wetlands: Freshwater Emergent Wetland and Riverine. Screening based on available GIS data; on-site verification recommended.
 
 #### Trade-offs between the top sites
 
-Among the top five ranked sites (ranks 1–5) by mean slope, trade-offs center on the interplay of ground flatness, wind coverage, earthwork volume, soil strength, and road crossings; rank 1 achieves the flattest mean slope at 0.401% and the smallest end-to-end grade at 0.19% within this group, with 98.0% wind coverage, no mapped road crossings, and 33,300 m³ of earthwork, though its ground p95 slope of 1.01% is moderately rougher than rank 3’s 0.93%. Rank 2 offers the highest wind coverage at 99.4% (shared with rank 3) and the least earthwork volume at 32,100 m³ among the top five, but introduces a road crossing and a steeper mean slope of 0.469% with a 0.33% end-to-end grade and elevation of 1,653.7 m. Rank 3 provides the smoothest roughest-5% ground slope at 0.93% and shares the best wind coverage at 99.4%, yet its soil is rated weak (very limited for unpaved roads) and requires 61,400 m³ of earthwork, with a mean slope of 0.498% and a 0.371% end-to-end grade. Rank 4 is the only one of the five flagged as rough by the ground check, carries the greatest earthwork demand at 249,300 m³, and has the highest mean slope at 0.50%, but avoids road crossings and has firm soil. Rank 5 posts a mean slope of 0.512% and lower wind coverage at 97.5%, but benefits from firm soil and the second-smallest end-to-end grade at 0.229% among the group. These rankings follow the computed order from flattest to steepest mean slope (ranks 1 through 15) and from least to most wind coverage (ranks 10 through 15), with the comparison scope limited to the five best-ranked sites per the dataset’s ranking by mean_slope_pct; note that soil strength reflects USDA’s unpaved-road rating and is a first-screen only, per analyst limitations.
+Among the 15 screened candidate sites, mean slope ranges from the flattest at rank 1 (0.401%) to the steepest at rank 15 (0.662%), with the three flattest sites (ranks 1–3) all below 0.5%; end-to-end grade varies from a minimum of 0.055% at rank 8 to a maximum of 0.602% at rank 11, indicating that the most grade-efficient sites are not always the flattest. Wind coverage for a 20‑knot crosswind limit is best at rank 15 (99.8%) and worst at rank 10 (97.1%), a narrow but operationally relevant range. Earthwork to grade the strip is least at rank 6 (31,500 m³) and most at rank 4 (249,300 m³), revealing a cost trade‑off against slope. Turbine proximity spans from rank 10 at 1,006 m to rank 3 at 9,995 m, influencing clearance considerations. Four sites (ranks 4, 8, 13, 14) are flagged as rough ground despite some having favorable slopes, while all 15 sites have dry soil and 10 pass both flat and dry checks (ranks 1, 2, 3, 5, 7, 9, 10, 11, 12, 15). Two sites sit on weak soil (ranks 3 and 15), eleven have a mapped road crossing the strip, and two are on public land (ranks 6 and 8). These trade‑offs across the ranked dataset reflect the competing priorities of slope, grade, earthwork, turbine proximity, and ground condition in selecting a site for the 1,830 m semi‑prepared airstrip.
 
 #### What this screen cannot tell us
+The screen evaluates all 15 candidate sites against a uniform 1,830 m (1.83 km) strip length, as configured in the search settings, and does not model site-specific runway length variations or extensions. The CSV data contains no measured runway lengths for individual sites, nor does the screen assess whether the ground dimensions at each location meet the 1,830 m requirement for the very large cargo aircraft. Consequently, the screen cannot determine if any site's ground area sufficiently supports the required runway length, nor can it rank sites by usable length or compare length suitability across the dataset.
 
-The screen evaluates 15 candidate sites against a fixed 1,830 m strip length, but cannot determine whether this length is aerodynamically sufficient for a very large cargo aircraft at each site's conditions. According to the computed facts, elevation ranges from 1,603.1 m (rank 12) to 1,769.7 m (rank 9), and mean slope varies from 0.401% (rank 1) to 0.662% (rank 15); both elevation and slope affect required takeoff/landing distance, yet the screen does not model aircraft performance. End-to-end grade ranges from 0.055% (rank 8) to 0.602% (rank 11), which can substantially alter required length, but no grade correction is applied. Wind coverage at a 20 kt crosswind limit spans from 97.1% (rank 10) to 99.8% (rank 15), influencing usable hours but not directly length. The screen also does not account for temperature, humidity, or seasonal variations that further modify required runway length. Consequently, while the ranked dataset provides useful comparative metrics, it cannot confirm that any site meets the operational length requirements for the target aircraft.
-
-- Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.  
+Lessons from engineer review of earlier reports:
+- Always verify ranking claims against all sites in the comparison set before asserting they represent the best performance.
 - Always define and validate the comparison scope for relative claims against the report's ranked dataset.
 
 #### Recommended next checks
-1. Verify ground condition for rough-flagged sites: Ranks 4, 8, 13, and 14 are marked **"rough"** by `ground_check`, meaning the bare-earth re-measurement found the ground rougher than a typical runway; these require targeted survey before reliance. (Data: 4 of 15 sites flagged rough; ranks 4, 8, 13, 14.)
-2. Check soil weakness on sites ranked 3 and 15: Both have `soil_weak_pct` exceeding 5% (6% and 91%), flagged as weak soil per USDA rating; however `soil_strength` is a first-screen estimate and requires ground testing for bearing capacity. (Facts: 2 of 15 sites on weak soil; ranks 3, 15.)
-3. Validate turbine clearance for rank 10: This site is closest to a turbine at 1006 m, just above the 1000 m minimum separation; confirm Part 77 approach-surface clearance and obstacle data before selection. (Facts: closest turbine is rank 10 at 1006 m.)
-4. Review road crossing implications for 11 sites: Ranks 2, 3, 5, 7, 8, 9, 10, 11, 12, 13, and 15 have `road_check` = "road crosses"; note that OpenStreetMap may miss farm tracks, so aerial verification is needed. (Facts: 11 of 15 sites have a mapped road across the strip.)
-5. Coordinate with land managers for public-land sites: Ranks 6 and 8 are on State Land Board land (`land_check` = "state"); engage the managing agency early for tenure and access requirements. (Facts: 2 of 15 sites on public/protected land; ranks 6, 8.)
-6. Prioritize the 10 sites passing both flat and dry checks for detailed analysis: These (ranks 1, 2, 3, 5, 7, 9, 10, 11, 12, 15) have `soil_check` = "dry" and `ground_check` = "flat", meeting the primary screen; further ranking should consider turbine distance, earthwork volume, and wind coverage. (Facts: 10 of 15 pass both checks; ranks 1, 2, 3, 5, 7, 9, 10, 11, 12, 15.)
+1. **Turbine proximity**: Computed fact shows rank 10 is closest to a turbine at 1,006 m and rank 3 is farthest at 9,995 m; with a minimum clearance setting of 1,000 m, rank 10 barely meets the threshold—verify all 15 sites against this limit.  
+2. **Ground roughness**: 4 of 15 sites (ranks 4, 8, 13, 14) are flagged "rough" by ground_check, indicating the ground is not as flat as a typical runway and requires closer inspection before reliance.  
+3. **Soil weakness**: 2 of 15 sites (ranks 3, 15) have soil_strength = "weak" with soil_weak_pct > 5%, marking them as very limited for unpaved roads; bearing capacity should be tested on-site.  
+4. **Flood risk**: 2 of 15 sites (ranks 4, 14) lie in FEMA's 1% annual flood zone (flood_check = "in flood zone A"); confirm delineation and assess operational restrictions.  
+5. **Wetland boundaries**: 5 of 15 sites (ranks 5, 6, 13, 14, 15) touch mapped wetlands per the National Wetlands Inventory; note the map includes stock ponds and ditches, so field verification is essential.  
+6. **Road crossings**: 11 of 15 sites (ranks 2, 3, 5, 7, 8, 9, 10, 11, 12, 13, 15) have a mapped road crossing the strip (road_check = "road crosses"); review road type and potential impact, keeping in mind OSM may miss farm tracks.  
+7. **Earthwork screening**: Rank 6 requires the least earthwork (31,500 m³) and rank 4 the most (249,300 m³) for rough grading; use this range for preliminary cost estimates, noting the figure is a rough comparison, not a design cost.
 
 ---
 #### Number check
@@ -102,11 +129,11 @@ Every number in this report matches a value in the input data (allowing rounding
 #### Comparison check
 1 comparison(s) in this report contradict the data:
 
-- "highest elevation (1769.7 m": the second-highest elevation_m is 1730.9
+- "all 15 sites have dry": soil_check is not dry for ranks 6
 
 ## 3. Agent tuner (the LLM tunes the settings)
 
-_From `agent_summary.md` (2026-12-20 16:17), `agent_trace.json` (2026-12-20 16:17), `agent_best_sites.png` (2026-12-20 16:17)._
+_From `agent_summary.md` (2026-12-20 23:17), `agent_trace.json` (2026-12-20 23:17), `agent_best_sites.png` (2026-12-20 23:18)._
 
 > The LLM chose each trial's settings, within ranges taken from the requirements; the code ran every trial and computed every number, and the digital thread checked the pick against the requirements. The full log is in `agent_trace.json`.
 
@@ -126,35 +153,36 @@ _From `agent_summary.md` (2026-12-20 16:17), `agent_trace.json` (2026-12-20 16:1
 | Trial | Slope limit % | Separation m | Max dist m | Clearance m | Sites | Worst slope % | Agent's reasoning |
 |---|---|---|---|---|---|---|---|
 | 0 | 1.5 | 5000 | 10000 | 1000 | 15 | 0.662 | baseline: default settings |
-| 1 | 1.5 | 5000 | 5000 | 1000 | 15 | 0.762 | Trial 0 yielded 15 sites with all mean slopes under 1.0% and end-to-end grades under 1.0%, but the median turbine distance was 4502 m and three of the top sites were over 9000 m from turbines. Reducing max_dist_to_turbine_m will test whether closer sites can be found while still meeting the ≥6 site requirement. |
-| 2 | 1.5 | 5000 | 3000 | 1000 | 15 | 0.848 | Trial 1 reduced max_dist_to_turbine_m to 5000 m, improving median turbine distance to 2563 m and bringing the top three sites within ~4500 m, while all 15 sites still met the <1.0% slope and grade criteria. To test whether even closer sites are viable while maintaining the ≥6 site requirement, the next trial will lower max_dist_to_turbine_m to the minimum allowed 3000 m. |
-| 3 | 1.5 | 3000 | 3000 | 1000 | 15 | 0.762 | Trial 2 pushed max_dist_to_turbine_m to its minimum 3000 m, yielding 15 sites with median turbine distance 1733 m and worst mean slope 0.848 % (still under 1.0 %). To test whether reducing the minimum separation distance between sites can increase site count or improve turbine proximity without violating slope/grade limits, the next trial will lower min_separation_m to 3000 m while keeping max_dist_to_turbine_m at 3000 m. |
-| 4 | 1.5 | 2000 | 3000 | 1000 | 15 | 0.739 | Trial 3 achieved 15 sites with all mean slopes and end-to-end grades well under 1.0%, median turbine distance 1758 m, and top sites as close as 1006 m. To test whether further reducing the minimum separation between reported sites can improve turbine proximity or site count while still meeting the ≥6 site requirement and the <1.0% slope/grade limits, the next trial will lower `min_separation_m` to its minimum allowed value of 2000 m while keeping the tight turbine distance constraint at 3000 m. |
-| 5 | 1.5 | 2000 | 3000 | 1500 | 15 | 0.802 | Trial 4 established that with min_turbine_clearance_m at 1000 we get 15 sites, median turbine distance ~1698 m, and all slope/grade stats well under 1.0%. Raising min_turbine_clearance_m to 1500 tests the trade-off between enforcing greater turbine clearance and maintaining ≥6 viable sites while keeping other constraints tight. |
+| 1 | 1.5 | 5000 | 5000 | 1000 | 15 | 0.762 | Reduce max_dist_to_turbine_m to 5000m to test how many sites remain while preferring closer turbines, keeping other settings as in Trial 0. |
+| 2 | 1.5 | 5000 | 3000 | 1000 | 15 | 0.848 | Reduce max_dist_to_turbine_m to 3000m (minimum allowed) to strongly prefer sites closer to turbines, testing how site count and slope metrics are affected while keeping other settings as Trial 1. |
+| 3 | 1.0 | 5000 | 3000 | 1000 | 2 | 0.619 | Tighten the per-pixel slope limit to 1.0% to ensure all selected sites have average slope comfortably under the 1.0% goal while maintaining close turbine proximity observed in Trial 2. |
+| 4 | 1.2 | 5000 | 3000 | 1000 | 6 | 0.721 | Test if a moderate slope limit of 1.2% recovers more sites while maintaining the goal of average slope under 1.0%, building on the close-turbine proximity from Trial 3. |
+| 5 | 1.2 | 4000 | 3000 | 1000 | 8 | 0.721 | Reduce min_separation_m from 5000m to 4000m to test if allowing sites to be closer together increases the number of distinct candidate sites above 6 while maintaining the average slope under 1.0% and end-to-end grade under 1.0% constraints and the close turbine proximity (max_dist_to_turbine_m: 3000m) established in Trial 4. |
+| 6 | 1.2 | 3000 | 3000 | 1000 | 11 | 0.78 | Test if reducing min_separation_m from 4000m to 3000m increases the number of distinct candidate sites beyond 8 while maintaining the average slope under 1.0% and end-to-end grade under 1.0% constraints and close turbine proximity (max_dist_to_turbine_m: 3000m), helping identify the separation threshold for site count. |
 
-**Agent's pick:** trial 4. Trial 4 meets all constraints with 15 sites, worst-mean slope 0.739% and worst-end-to-end grade 0.681%, both well under 1.0%. Its median turbine distance of 1698 m is the closest of any trial, and top sites reach as near as 1006 m, satisfying the preference for sites closer to turbines while keeping all slope/grade limits compliant.
+**Agent's pick:** trial 6. Trial 6 yields 11 distinct candidate sites, well above the minimum of 6, with worst-mean slope 0.78% and worst-end-to-end grade 0.663%, both under the 1.0% threshold. Its median nearest turbine distance of 1758 m is the closest among all valid trials, strongly preferring closer turbine proximity while satisfying slope and grade constraints.
 
 **Requirements check of the pick** (by the digital thread, against `windrunner_ground_ops.sysml`): no modeled requirement fails.
 
 | Requirement | Rule | Result | Detail |
 |---|---|---|---|
-| REQ-001 | `strip.lengthM >= 1830` | PASS | 15/15 sites meet strip.lengthM >= 1830 |
-| REQ-002 | `strip.maxPointGradePct <= 1.5` | PASS (by design) | the run's max_slope_pct was 1.5, within strip.maxPointGradePct <= 1.5 |
-| REQ-010 | `strip.windCoveragePct >= 95` | PASS | 15/15 sites meet strip.windCoveragePct >= 95 |
+| REQ-001 | `strip.lengthM >= 1830` | PASS | 11/11 sites meet strip.lengthM >= 1830 |
+| REQ-002 | `strip.maxPointGradePct <= 1.5` | PASS (by design) | the run's max_slope_pct was 1.2, within strip.maxPointGradePct <= 1.5 |
+| REQ-010 | `strip.windCoveragePct >= 95` | PASS | 11/11 sites meet strip.windCoveragePct >= 95 |
 | REQ-011 | `strip.roughAreaPct <= 5` | PASS (by design) | the run's allow_rough_pct was 5, within strip.roughAreaPct <= 5 |
-| REQ-012 | `strip.floodSoilPct <= 5` | PASS | 15/15 sites meet strip.floodSoilPct <= 5 |
-| REQ-003 | `strip.endToEndGradePct <= 1.2` | PASS | 15/15 sites meet strip.endToEndGradePct <= 1.2 |
-| REQ-004 | `approach.turbinePenetrations == 0` | PASS | 15/15 sites meet approach.turbinePenetrations == 0 |
-| REQ-013 | `approach.obstaclePenetrations == 0` | PASS | 15/15 sites meet approach.obstaclePenetrations == 0 |
-| REQ-005 | `site.distanceToNearestTurbineM >= 1000` | PASS | 15/15 sites meet site.distanceToNearestTurbineM >= 1000 |
-| REQ-006 | `site.distanceToNearestTurbineM <= 10000` | PASS | 15/15 sites meet site.distanceToNearestTurbineM <= 10000 |
+| REQ-012 | `strip.floodSoilPct <= 5` | PASS | 11/11 sites meet strip.floodSoilPct <= 5 |
+| REQ-003 | `strip.endToEndGradePct <= 1.2` | PASS | 11/11 sites meet strip.endToEndGradePct <= 1.2 |
+| REQ-004 | `approach.turbinePenetrations == 0` | PASS | 11/11 sites meet approach.turbinePenetrations == 0 |
+| REQ-013 | `approach.obstaclePenetrations == 0` | PASS | 11/11 sites meet approach.obstaclePenetrations == 0 |
+| REQ-005 | `site.distanceToNearestTurbineM >= 1000` | PASS | 11/11 sites meet site.distanceToNearestTurbineM >= 1000 |
+| REQ-006 | `site.distanceToNearestTurbineM <= 10000` | PASS | 11/11 sites meet site.distanceToNearestTurbineM <= 10000 |
 | REQ-007 | `site.landCoverClass in (20, 30, 40, 60)` | PASS (by design) | enforced by the screen's land-cover filter; every reported site satisfies it |
 
 ![Sites from the agent's pick](agent_best_sites.png)
 
 ## 4. Digital thread: requirements to verification
 
-_From `thread_report.md` (2026-12-20 16:20), `traceability.csv` (2026-12-20 16:20), `test_cases.json` (2026-12-20 16:20)._
+_From `thread_report.md` (2026-12-20 23:21), `traceability.csv` (2026-12-20 23:21), `test_cases.json` (2026-12-20 23:21)._
 
 > Most PASS results confirm the model's numbers really reached the screen, since the screen already filters by them. REQ-003 (end-to-end grade) is the one independent check: it's measured after the screen runs.
 
@@ -184,8 +212,8 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 **Suggested rewrites (LLM; an engineer must approve before changing the requirement):**
 
-- **REQ-008**: The airstrip shall be located within [TBD: maximum distance] of existing roads and shall have drainage capacity of at least [TBD: minimum flow rate]. _(Original requirement combined two criteria with 'and'; rewritten as single measurable statement using 'shall' with TBD placeholders for distance and flow rate.)_
-- **REQ-009**: The airstrip surface shall support WindRunner operations with a minimum surface bearing capacity of [TBD: minimum bearing capacity] and a surface condition rating of [TBD: minimum rating]. _(Vague term 'suitable' replaced with measurable criteria; TBD placeholders for required specifications.)_
+- **REQ-008**: The airstrip shall be located within [TBD: maximum allowable distance] of existing roads and shall provide a minimum drainage capacity of [TBD: required flow rate]. _(Original requirement combined proximity and drainage; rewritten as single measurable statement with [TBD] placeholders for unknown quantitative criteria.)_
+- **REQ-009**: The airstrip surface shall have a minimum load-bearing capacity of [TBD: required strength] and a minimum width of [TBD: required width] for WindRunner operations. _(Vague term 'suitable' replaced with measurable load and dimensional requirements; [TBD] placeholders for unknown quantitative criteria.)_
 
 #### 2. Model validation (model vs. requirement text vs. code)
 
@@ -248,7 +276,7 @@ _Illustrative requirements and model written for this demo; not Radia data._
 
 ## 5. Surrogate model (machine learning on the screen's runs)
 
-_From `surrogate_report.md` (2026-12-20 16:37), `surrogate_runs.csv` (2026-12-20 16:36), `surrogate_trends.png` (2026-12-20 16:37)._
+_From `surrogate_report.md` (2026-12-20 23:23), `surrogate_runs.csv` (2026-12-20 16:36), `surrogate_trends.png` (2026-12-20 23:23)._
 
 A machine-learning model trained on runs of the real GIS screen, to predict how many distinct sites it finds for any combination of 5 settings.
 
@@ -342,7 +370,7 @@ Good on average is not the same as good at one particular point. A likely reason
 
 ## 6. Validation against the real world
 
-_From `validation_report.md` (2026-12-20 16:37), `validation_runways.csv` (2026-12-20 16:37), `validation_heldout.csv` (2026-12-20 16:37), `validation_picks.csv` (2026-12-20 16:37)._
+_From `validation_report.md` (2026-12-20 23:23), `validation_runways.csv` (2026-12-20 23:23), `validation_heldout.csv` (2026-12-20 23:23), `validation_picks.csv` (2026-12-20 23:23)._
 
 #### Check 1: does the screen accept real runways?
 
@@ -561,7 +589,8 @@ Each eval writes the site report several times and scores every run with the pro
 ## Caveats across the project
 
 - **A screening tool, not engineering.** 30 m elevation data, a simplified approach surface, a soil map
-  that shows flooding but not strength, and no land ownership data. Every site needs a proper survey.
+  and public maps of roads, land, airspace, flood zones and wetlands that miss things. Every site needs a
+  proper survey.
 - **Validated on a small sample.** 35 real runways and one study area. The flatness fix was chosen on
   those same runways, and the ground check flags sites the screen's 30 m data can't judge.
 - **LLM text is checked for invented numbers, not for reasoning.** The site report and the agent's

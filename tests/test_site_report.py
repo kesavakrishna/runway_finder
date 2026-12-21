@@ -168,6 +168,13 @@ class RankingFacts(unittest.TestCase):
         self.assertIn("floods or ponds (wet): 2 of 15 (ranks 4, 9).", facts)
         self.assertIn("(flat and dry): 9 of 15 (ranks 1, 2, 5, 7, 8, 11, 12, 14, 15).", facts)
 
+    def test_each_site_gets_its_own_line_of_check_results(self):         # the LLM mixed sites up without it
+        soils = ["wet" if r == 4 else "dry" for r in SITES["rank"]]
+        facts = sr.ranking_facts(SITES.assign(soil_check=soils))
+        self.assertIn("  rank 4: ground: ", facts)
+        self.assertIn("; soil: wet", facts.split("rank 4: ")[1].splitlines()[0])
+        self.assertNotIn("each site's check results", sr.ranking_facts(SITES.drop(columns="ground_check")))
+
     def test_each_call_writes_one_section_and_the_report_keeps_their_order(self):
         def chat(messages, temperature=None):
             # Reply with the heading this call was asked for, so the order of the result can be checked.

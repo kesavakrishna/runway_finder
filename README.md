@@ -99,20 +99,41 @@ Without an API key, the LLM steps are skipped automatically.
 
 ```
 python scan_state.py CO               # Colorado: about 6 minutes the first time, about 1 minute after that
-python scan_state.py CO KS TX --check 60   # several states as one list: about 3 hours the first time
+python scan_state.py CO KS TX IA OK IL MN WY --check 100   # several states as one list
 ```
+
+The eight-state run took about 3 hours the first time on top of an earlier Colorado-Kansas-Texas run (which
+took 3 hours itself), and 35 minutes again once the maps were cached.
 
 A site must be within 10 km of a wind turbine, so most of a state never needs downloading. The scan covers the turbines
 with as few Limon-sized areas as it can (36 for Colorado's 3,320 turbines), runs the same screen on each, 4 at a time,
-and merges the sites into one list. The best 40 also get the ground, soil, road and land checks (`--check 100` for more).
+and merges the sites into one list. The flattest 40 (`--check 100` for more) also get every check: ground, soil,
+roads, land, airspace, flood zone and wetlands. Then the checked sites are numbered again by how few problems the
+checks found (`build_rank`, with the problems listed in `problems`), so the most buildable site comes first, not
+just the flattest. A check with no data counts as a problem: a site nobody could check isn't as ready as one
+that passed.
 
-![Airstrip sites near the wind farms of Colorado, Kansas and Texas](examples/central_us_sites.png)
+![Airstrip sites near the wind farms of eight central states](examples/central_us_sites.png)
 
-Colorado, Kansas and Texas together have 27,678 turbines, covered by 259 areas, and 2,615 sites. All of the best 60
-are in Texas, mostly on the flat Gulf coast and the Panhandle. 59 of them are flat on the bare-earth check, 53 are flat
-and dry, and all 60 are on private land. But 50 of the 60 are on soil USDA rates as weak for an unpaved road, mostly
-clay, so a real strip there would need a gravel base or a paved surface. The full list:
-[`central_us_sites.csv`](examples/central_us_sites.csv).
+Colorado, Kansas, Texas, Iowa, Oklahoma, Illinois, Minnesota and Wyoming have 48,416 turbines, covered by 539
+areas, and 4,677 sites. Of the flattest 100, 83 are in Texas. None passes every check, and 6 have one problem each:
+
+| Build rank | Flatness rank | Where | The one problem |
+|---|---|---|---|
+| 1 | 7 | west Texas | no FEMA flood map there |
+| 2, 3 | 21, 35 | west Texas, 130 km north of 1 | a road crosses the strip |
+| 4, 5, 6 | 56, 62, 81 | the south Texas coastal plain | weak soil for an unpaved road |
+
+What held the others back:
+
+- **Weak soil:** 85 of 100, mostly the clay of the Texas Gulf coast. A real strip there needs a gravel base.
+- **Roads:** 76 of 100 have a mapped road across the strip.
+- **No FEMA map:** 47 of 100. Many rural counties have never been mapped, so this means "unknown", not "safe".
+- **Near an airport:** 41 of 100, and 31 of those airports are small private fields (ranch strips, crop
+  dusters). That's a problem for sharing the sky, but it also means flying already happens there.
+- **Wet soil:** 15. **Flood zone:** 10. **Wetlands:** 21. **Land:** all 100 are private.
+
+The full list: [`central_us_sites.csv`](examples/central_us_sites.csv).
 
 ## Run, in order
 
